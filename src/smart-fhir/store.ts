@@ -371,11 +371,7 @@ export function listenForSyncRequests(
 // ---------------------------------------------------------------------------
 
 export type ConnectionStatus =
-  | "pending"
-  | "active"
-  | "needs_reconnect"
-  | "error"
-  | "revoked";
+  "pending" | "active" | "needs_reconnect" | "error" | "revoked";
 
 /** Token-free view of a connection (safe to return from a status tool). */
 export interface ConnectionInfo {
