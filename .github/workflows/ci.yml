@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  ci:
+    # Dogfoods the reusable workflow consumers call.
+    uses: ./.github/workflows/mcp-server-ci.yml
+    with:
+      runtime: node
+      github-packages: false
+      node-version-file: .node-version
+      audit: npm audit --omit=dev --audit-level=high
+      build: npm run build && npm pack --dry-run
+
+  tailnet-sidecar:
+    # Build check only: the image runs on Railway, there is nothing to test
+    # without a tailnet.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: shellcheck tailnet-sidecar/entrypoint.sh
+      - name: railway-incompatible instructions
+        # Railway rejects a Dockerfile VOLUME at build time ("use Railway
+        # Volumes"); docker build accepts it, so catch it here.
+        run: |
+          if grep -inE '^[[:space:]]*VOLUME[[:space:]]' tailnet-sidecar/Dockerfile; then
+            echo "::error::VOLUME is not supported by Railway builds; attach a Railway volume instead"
+            exit 1
+          fi
+      - name: docker build
+        run: docker build tailnet-sidecar
+
+  tailnet-edge:
+    # Build check only: the image runs on Railway, there is nothing to test
+    # without a tailnet. Also validates the Caddyfile with example settings.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        run: shellcheck tailnet-edge/entrypoint.sh
+      - name: railway-incompatible instructions
+        run: |
+          if grep -inE '^[[:space:]]*VOLUME[[:space:]]' tailnet-edge/Dockerfile; then
+            echo "::error::VOLUME is not supported by Railway builds; attach a Railway volume instead"
+            exit 1
+          fi
+      - name: docker build
+        run: docker build -t tailnet-edge tailnet-edge
+      - name: caddyfile validates
+        env:
+          TS_TAILNET_SUFFIX: example-tailnet.ts.net
+        # Caddy loads the cert files at validation time: give it a throwaway one.
+        run: |
+          mkdir -p "$RUNNER_TEMP/lego/certificates"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ci \
+            -keyout "$RUNNER_TEMP/lego/certificates/edge.key" \
+            -out "$RUNNER_TEMP/lego/certificates/edge.crt"
+          chmod -R a+rX "$RUNNER_TEMP/lego"
+          docker run --rm --entrypoint caddy \
+            -v "$RUNNER_TEMP/lego:/tmp/lego:ro" \
+            -e TS_STATE_DIR=/tmp/state -e LEGO_PATH=/tmp/lego -e TAILNET="${TS_TAILNET_SUFFIX}" \
+            -e EDGE_ZONE=example.com -e EDGE_ZONE_RE='example\.com' \
+            tailnet-edge validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+  tailnet-redirect:
+    # Build check only: the service is verified live (curl) after deploy.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: docker build
+        run: docker build tailnet-redirect

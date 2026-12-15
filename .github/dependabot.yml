@@ -1,0 +1,27 @@
+# From templates/dependabot.yml.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /tailnet-sidecar
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Dependabot can't read this private repo from other repos; without the
+    # ignore its update run fails on main, and Railway's "Wait for CI" then
+    # SKIPS the deploy. Bump the @v0 reference by hand.
+    ignore:
+      - dependency-name: "shcallaway/mcp-kit*"
+    groups:
+      actions:
+        patterns: ["*"]

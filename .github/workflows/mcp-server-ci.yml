@@ -1,0 +1,251 @@
+# Reusable CI for self-hosted MCP servers. Call it from a server repo:
+#
+#   jobs:
+#     ci:
+#       uses: shcallaway/mcp-kit/.github/workflows/mcp-server-ci.yml@<full-sha> # v0
+#       with: { runtime: bun, bun-version: 1.3.14, audit: bun audit --audit-level=high }
+#
+# The caller must grant `permissions: { contents: read, packages: read }`.
+# Steps whose input is an empty string are skipped.
+#
+# GitHub Packages: the install and GUI steps get NODE_AUTH_TOKEN and
+# GH_PACKAGES_TOKEN set to the caller's GITHUB_TOKEN (or the optional
+# `packages-token` secret), and ~/.npmrc maps @shcallaway to
+# npm.pkg.github.com, so @shcallaway/* packages (mcp-kit, gui) install once
+# the repo has Read under the package's "Manage Actions access". Pass
+# `secrets: { packages-token: ... }` only for repos not on that list.
+#
+# For public tarball or npm-only dependencies set `github-packages: false`.
+#
+# Railway bundle (Railway never gets a registry token): set `bundle` to a
+# command that writes a self-contained, credential-free build to `bundle-dir`.
+# The job docker-builds it and, on the default branch, uploads it as an
+# artifact; a second caller job using publish-railway-bundle.yml commits it to
+# the `railway-bundle` branch Railway deploys from. See the README.
+name: MCP server CI
+
+on:
+  workflow_call:
+    inputs:
+      runtime:
+        description: "node (npm) or bun"
+        type: string
+        default: node
+      node-version:
+        description: "Node version; ignored when .node-version exists and node-version-file is set"
+        type: string
+        default: "24"
+      node-version-file:
+        description: "e.g. .node-version (takes precedence over node-version)"
+        type: string
+        default: ""
+      bun-version:
+        type: string
+        default: "1.3.14"
+      install:
+        description: "Install command (default: npm ci / bun install --frozen-lockfile)"
+        type: string
+        default: ""
+      github-packages:
+        description: "Configure GitHub Packages auth for @shcallaway; disable for public tarballs or npm-only installs"
+        type: boolean
+        default: true
+      gui-ui:
+        description: "Rebuild ui/ (@shcallaway/gui) and fail if public/setup.html or public/gui.css drift"
+        type: boolean
+        default: false
+      lint:
+        type: string
+        default: "run lint"
+      typecheck:
+        type: string
+        default: "run typecheck"
+      audit:
+        description: "Full audit command, e.g. `bun audit --audit-level=high`; empty to skip"
+        type: string
+        default: ""
+      pre-test:
+        description: "Full command run before tests (e.g. migrations)"
+        type: string
+        default: ""
+      test:
+        description: "Test command; empty (default) skips it"
+        type: string
+        default: ""
+      build:
+        description: "Full build command run after tests; empty to skip"
+        type: string
+        default: ""
+      env:
+        description: "Extra KEY=VALUE lines exported for every step after install"
+        type: string
+        default: ""
+      postgres:
+        description: "Start a Postgres service container"
+        type: boolean
+        default: false
+      postgres-image:
+        type: string
+        default: "postgres:16-alpine"
+      postgres-port:
+        description: "Host port mapped to the container's 5432"
+        type: number
+        default: 5432
+      postgres-user:
+        type: string
+        default: mcp_test
+      postgres-password:
+        type: string
+        default: local_test_only
+      postgres-db:
+        type: string
+        default: mcp_test
+      bundle:
+        description: "Command that writes a credential-free Railway bundle to bundle-dir (runs after build); empty to skip"
+        type: string
+        default: ""
+      bundle-dir:
+        type: string
+        default: .railway-bundle
+      bundle-docker-test:
+        description: "docker build the bundle dir to prove the production image builds"
+        type: boolean
+        default: true
+      bundle-artifact:
+        description: "Artifact name the bundle is uploaded as (default branch pushes only)"
+        type: string
+        default: railway-bundle
+    secrets:
+      packages-token:
+        description: "Optional read:packages token; defaults to the caller's GITHUB_TOKEN"
+        required: false
+
+jobs:
+  ci:
+    name: Lint, typecheck and test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    services:
+      postgres:
+        # An empty image skips the service container.
+        image: ${{ inputs.postgres && inputs.postgres-image || '' }}
+        env:
+          POSTGRES_USER: ${{ inputs.postgres-user }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+        ports:
+          - ${{ inputs.postgres-port }}:5432
+        options: >-
+          --health-cmd "pg_isready -U ${{ inputs.postgres-user }}"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RUN: ${{ inputs.runtime == 'bun' && 'bun' || 'npm' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: inputs.runtime == 'bun'
+        with:
+          bun-version: ${{ inputs.bun-version }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version-file == '' && inputs.node-version || '' }}
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: ${{ inputs.runtime == 'node' && 'npm' || '' }}
+
+      - name: Export extra env
+        if: inputs.env != ''
+        env:
+          EXTRA_ENV: ${{ inputs.env }}
+        run: printf '%s\n' "$EXTRA_ENV" | sed '/^[[:space:]]*$/d' >> "$GITHUB_ENV"
+
+      - name: Configure GitHub Packages auth
+        if: inputs.github-packages
+        run: |
+          # Literal ${NODE_AUTH_TOKEN}: npm and bun expand it at install time.
+          {
+            echo '@shcallaway:registry=https://npm.pkg.github.com'
+            echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}'
+          } >> ~/.npmrc
+
+      - name: Install dependencies
+        env:
+          INSTALL: ${{ inputs.install }}
+          NODE_AUTH_TOKEN: ${{ inputs.github-packages && (secrets.packages-token || secrets.GITHUB_TOKEN) || '' }}
+          GH_PACKAGES_TOKEN: ${{ inputs.github-packages && (secrets.packages-token || secrets.GITHUB_TOKEN) || '' }}
+        run: |
+          if [ -n "$INSTALL" ]; then eval "$INSTALL"
+          elif [ "$RUN" = bun ]; then bun install --frozen-lockfile
+          else npm ci; fi
+
+      - name: Build and verify the GUI setup page
+        if: inputs.gui-ui
+        env:
+          NODE_AUTH_TOKEN: ${{ inputs.github-packages && (secrets.packages-token || secrets.GITHUB_TOKEN) || '' }}
+          GH_PACKAGES_TOKEN: ${{ inputs.github-packages && (secrets.packages-token || secrets.GITHUB_TOKEN) || '' }}
+        run: |
+          npm ci --prefix ui
+          npm run build --prefix ui
+          node scripts/check-public-ui.mjs
+          git diff --exit-code -- public/setup.html public/gui.css
+
+      - name: Lint
+        if: inputs.lint != ''
+        run: $RUN ${{ inputs.lint }}
+
+      - name: Typecheck
+        if: inputs.typecheck != ''
+        run: $RUN ${{ inputs.typecheck }}
+
+      - name: Audit dependencies
+        if: inputs.audit != ''
+        run: ${{ inputs.audit }}
+
+      - name: Prepare tests
+        if: inputs.pre-test != ''
+        run: ${{ inputs.pre-test }}
+
+      - name: Test
+        if: inputs.test != ''
+        run: $RUN ${{ inputs.test }}
+
+      - name: Build
+        if: inputs.build != ''
+        run: ${{ inputs.build }}
+
+      - name: Build Railway bundle
+        if: inputs.bundle != ''
+        run: ${{ inputs.bundle }}
+
+      - name: Check the bundle carries no registry credentials
+        if: inputs.bundle != ''
+        env:
+          BUNDLE_DIR: ${{ inputs.bundle-dir }}
+        run: |
+          test -d "$BUNDLE_DIR"
+          if find "$BUNDLE_DIR" -name .npmrc | grep -q .; then
+            echo "::error::$BUNDLE_DIR contains an .npmrc; Railway bundles must be credential-free" >&2
+            exit 1
+          fi
+
+      - name: Test the production image
+        if: inputs.bundle != '' && inputs.bundle-docker-test
+        env:
+          BUNDLE_DIR: ${{ inputs.bundle-dir }}
+        run: docker build -t railway-bundle-ci "$BUNDLE_DIR"
+
+      - name: Upload Railway bundle
+        if: >-
+          inputs.bundle != '' && github.event_name != 'pull_request' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.bundle-artifact }}
+          path: ${{ inputs.bundle-dir }}
+          include-hidden-files: true
+          retention-days: 1

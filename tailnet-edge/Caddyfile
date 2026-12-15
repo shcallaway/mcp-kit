@@ -1,0 +1,70 @@
+# Tailnet edge: maps pretty names to tailnet nodes by label, no hand-kept list.
+#
+# `tailscale serve --tcp=443` hands raw TCP from tailnet :443 to 127.0.0.1:8443,
+# so Caddy terminates TLS here with the wildcard cert from the certs loop (lego,
+# DNS-01 through acme-dns, see entrypoint.sh). Every request is proxied to the
+# node `<label>.<tailnet>:443` over TLS through tailscaled's local SOCKS5 proxy
+# (userspace networking has no route of its own, and MagicDNS names resolve
+# inside that proxy).
+#
+#   <slug>.mcp.internal.<zone>  ->  https://<slug>.<tailnet>   (MCP servers)
+#   <app>.internal.<zone>       ->  https://<app>.<tailnet>    (tailnet web apps)
+#
+# The label is restricted to [a-z0-9-], so a request can only ever name a node
+# of this tailnet; the tailnet policy limits what tag:edge may reach.
+{
+	admin off
+	storage file_system {$TS_STATE_DIR}/caddy
+	auto_https off
+	http_port 18080
+	https_port 8443
+	default_bind 127.0.0.1
+}
+
+(node) {
+	reverse_proxy {re.node.1}.{$TAILNET}:443 {
+		# `tailscale serve` picks its handler by Host, and the node's cert is for
+		# its ts.net name. The client's own host is kept in X-Forwarded-Host.
+		header_up Host {re.node.1}.{$TAILNET}
+		header_up X-Forwarded-Host {host}
+		transport http {
+			tls
+			forward_proxy_url socks5://127.0.0.1:1055
+			dial_timeout 5s
+		}
+		# Stream MCP/SSE responses as they arrive.
+		flush_interval -1
+	}
+}
+
+*.mcp.internal.{$EDGE_ZONE} {
+	tls {$LEGO_PATH}/certificates/edge.crt {$LEGO_PATH}/certificates/edge.key
+	@node vars_regexp node {http.request.host} ^([a-z0-9][a-z0-9-]*)\.mcp\.internal\.{$EDGE_ZONE_RE}$
+	handle @node {
+		import node
+	}
+	handle {
+		respond "no such name" 404
+	}
+}
+
+*.internal.{$EDGE_ZONE} {
+	tls {$LEGO_PATH}/certificates/edge.crt {$LEGO_PATH}/certificates/edge.key
+	# The edge's own health name (the label `edge` would otherwise loop back to
+	# this node) and the namespace root `mcp.internal`, which is not a node.
+	@self host edge.internal.{$EDGE_ZONE}
+	handle @self {
+		respond "ok" 200
+	}
+	@reserved host mcp.internal.{$EDGE_ZONE}
+	handle @reserved {
+		respond "no such name" 404
+	}
+	@node vars_regexp node {http.request.host} ^([a-z0-9][a-z0-9-]*)\.internal\.{$EDGE_ZONE_RE}$
+	handle @node {
+		import node
+	}
+	handle {
+		respond "no such name" 404
+	}
+}

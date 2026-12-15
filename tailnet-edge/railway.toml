@@ -1,0 +1,12 @@
+# Config as code for the edge service. Source: this repo, root directory
+# `tailnet-edge`. Attach a volume at /var/lib/tailscale. No public domain,
+# ever: the edge is reachable only on the tailnet.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = ["/tailnet-edge/**"]
+
+[deploy]
+# The entry script exits non-zero when tailscaled dies, Caddy stays down, or
+# the node is not Running; this restarts it.
+restartPolicyType = "ALWAYS"

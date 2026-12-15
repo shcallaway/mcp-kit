@@ -1,0 +1,249 @@
+import { type FetchLike, SmartHttpError, safePath } from "./http.js";
+import {
+  type ClientKey,
+  chooseAlg,
+  createClientAssertion,
+  type JwsAlg,
+} from "./keys.js";
+import type { SmartConfiguration, SmartTokenSet } from "./types.js";
+
+export type ClientAuthMethod =
+  | "private_key_jwt"
+  | "client_secret_basic"
+  | "client_secret_post"
+  | "none";
+
+/**
+ * How this app authenticates at the token endpoint. Give `key` for
+ * `private_key_jwt` (preferred), `clientSecret` as the fallback, neither for
+ * a public client.
+ */
+export interface SmartClient {
+  clientId: string;
+  key?: ClientKey;
+  clientSecret?: string;
+  /** Force a method instead of negotiating from server metadata. */
+  authMethod?: ClientAuthMethod;
+  /** Force a JWS alg (default: server metadata, else RS384/ES384). */
+  alg?: JwsAlg;
+}
+
+export function chooseAuthMethod(
+  client: SmartClient,
+  config: SmartConfiguration,
+): ClientAuthMethod {
+  if (client.authMethod) return client.authMethod;
+  const supported = config.token_endpoint_auth_methods_supported;
+  const allows = (m: string) => !supported || supported.includes(m);
+  if (client.key && allows("private_key_jwt")) return "private_key_jwt";
+  if (client.clientSecret) {
+    if (allows("client_secret_basic")) return "client_secret_basic";
+    if (allows("client_secret_post")) return "client_secret_post";
+  }
+  if (client.key) return "private_key_jwt";
+  return "none";
+}
+
+function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
+  const part = jwt.split(".")[1];
+  if (!part) return null;
+  try {
+    return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+interface RawTokenResponse {
+  access_token?: string;
+  token_type?: string;
+  expires_in?: number | string;
+  refresh_token?: string;
+  refresh_token_expires_in?: number | string;
+  scope?: string;
+  patient?: string;
+  encounter?: string;
+  id_token?: string;
+  error?: string;
+}
+
+/**
+ * Normalizes a token response. When a refresh response omits
+ * `refresh_token` the previous one stays valid (non-rotating servers and
+ * Epic's rolling/indefinite modes), so it is carried over.
+ */
+export function normalizeTokenResponse(
+  raw: RawTokenResponse,
+  previous?: SmartTokenSet | null,
+  now = Date.now(),
+): SmartTokenSet {
+  if (!raw.access_token) {
+    throw new SmartHttpError("Token response has no access_token", 502);
+  }
+  const num = (v: number | string | undefined) =>
+    v === undefined || v === "" ? null : Number(v);
+  const expiresIn = num(raw.expires_in);
+  const refreshIn = num(raw.refresh_token_expires_in);
+  const rotated = Boolean(raw.refresh_token);
+  const claims = raw.id_token ? decodeJwtPayload(raw.id_token) : null;
+  return {
+    accessToken: raw.access_token,
+    tokenType: raw.token_type ?? "Bearer",
+    expiresAt: expiresIn !== null ? now + expiresIn * 1000 : null,
+    refreshToken: raw.refresh_token ?? previous?.refreshToken ?? null,
+    refreshExpiresAt:
+      refreshIn !== null
+        ? now + refreshIn * 1000
+        : rotated
+          ? null
+          : (previous?.refreshExpiresAt ?? null),
+    scope: raw.scope ?? previous?.scope ?? "",
+    patient: raw.patient ?? previous?.patient ?? null,
+    encounter: raw.encounter ?? null,
+    idToken: raw.id_token ?? previous?.idToken ?? null,
+    fhirUser:
+      (typeof claims?.fhirUser === "string" ? claims.fhirUser : null) ??
+      previous?.fhirUser ??
+      null,
+    issuedAt: now,
+  };
+}
+
+async function tokenRequest(
+  config: SmartConfiguration,
+  client: SmartClient,
+  params: Record<string, string>,
+  doFetch: FetchLike,
+): Promise<RawTokenResponse> {
+  const method = chooseAuthMethod(client, config);
+  const body = new URLSearchParams(params);
+  const headers: Record<string, string> = {
+    "content-type": "application/x-www-form-urlencoded",
+    accept: "application/json",
+  };
+  switch (method) {
+    case "private_key_jwt": {
+      if (!client.key) throw new Error("private_key_jwt needs a client key");
+      body.set("client_id", client.clientId);
+      body.set(
+        "client_assertion_type",
+        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      );
+      body.set(
+        "client_assertion",
+        createClientAssertion({
+          clientId: client.clientId,
+          tokenEndpoint: config.token_endpoint,
+          key: client.key,
+          alg: client.alg ?? chooseAlg(client.key, config),
+        }),
+      );
+      break;
+    }
+    case "client_secret_basic": {
+      const enc = (s: string) => encodeURIComponent(s);
+      headers.authorization = `Basic ${Buffer.from(
+        `${enc(client.clientId)}:${enc(client.clientSecret ?? "")}`,
+      ).toString("base64")}`;
+      break;
+    }
+    case "client_secret_post":
+      body.set("client_id", client.clientId);
+      body.set("client_secret", client.clientSecret ?? "");
+      break;
+    case "none":
+      body.set("client_id", client.clientId);
+      break;
+  }
+  const res = await doFetch(config.token_endpoint, {
+    method: "POST",
+    headers,
+    body,
+  });
+  let json: RawTokenResponse = {};
+  try {
+    json = (await res.json()) as RawTokenResponse;
+  } catch {
+    // non-JSON error page
+  }
+  if (!res.ok || json.error) {
+    // Only the OAuth error code: descriptions can echo request values.
+    throw new SmartHttpError(
+      `Token request to ${safePath(config.token_endpoint)} failed: ${res.status} ${json.error ?? ""}`.trim(),
+      res.status,
+      json.error,
+    );
+  }
+  return json;
+}
+
+/** Authorization-code exchange (with the PKCE verifier). */
+export async function exchangeCode(options: {
+  config: SmartConfiguration;
+  client: SmartClient;
+  code: string;
+  redirectUri: string;
+  codeVerifier: string;
+  fetch?: FetchLike;
+}): Promise<SmartTokenSet> {
+  const raw = await tokenRequest(
+    options.config,
+    options.client,
+    {
+      grant_type: "authorization_code",
+      code: options.code,
+      redirect_uri: options.redirectUri,
+      code_verifier: options.codeVerifier,
+    },
+    options.fetch ?? fetch,
+  );
+  return normalizeTokenResponse(raw);
+}
+
+/**
+ * Refresh grant. The caller MUST persist the returned set before using it:
+ * servers that rotate (1Life public clients, many others) invalidate the
+ * old refresh token on use. Prefer `TokenStore.getAccessToken`, which does
+ * this under a row lock.
+ */
+export async function refreshTokens(options: {
+  config: SmartConfiguration;
+  client: SmartClient;
+  tokens: SmartTokenSet;
+  /** Optionally narrow scope. */
+  scope?: string;
+  fetch?: FetchLike;
+}): Promise<SmartTokenSet> {
+  if (!options.tokens.refreshToken) {
+    throw new SmartHttpError("No refresh token; reconnect required", 401);
+  }
+  const params: Record<string, string> = {
+    grant_type: "refresh_token",
+    refresh_token: options.tokens.refreshToken,
+  };
+  if (options.scope) params.scope = options.scope;
+  const raw = await tokenRequest(
+    options.config,
+    options.client,
+    params,
+    options.fetch ?? fetch,
+  );
+  return normalizeTokenResponse(raw, options.tokens);
+}
+
+/** True when the refresh token is gone or past its known expiry. */
+export function needsReconnect(tokens: SmartTokenSet, now = Date.now()) {
+  return (
+    !tokens.refreshToken ||
+    (tokens.refreshExpiresAt !== null && tokens.refreshExpiresAt <= now)
+  );
+}
+
+/** Access token is missing, expired or within `skewMs` of expiring. */
+export function accessTokenExpired(
+  tokens: SmartTokenSet,
+  skewMs = 60_000,
+  now = Date.now(),
+): boolean {
+  return tokens.expiresAt !== null && tokens.expiresAt - skewMs <= now;
+}

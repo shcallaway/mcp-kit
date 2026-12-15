@@ -1,0 +1,50 @@
+# Shared Dependabot pattern for MCP server repos. Copy to .github/dependabot.yml
+# and keep the ecosystems that apply (npm for package-lock.json, bun for
+# bun.lock, docker when there is a Dockerfile). Minor/patch bumps arrive as one
+# grouped PR per ecosystem per week; majors stay separate so breaking changes
+# (e.g. zod 3 -> 4) are reviewed alone.
+#
+# This example is for GitHub Packages consumers. For public release tarballs or
+# npm-only installs, remove the top-level registries block and registries entry
+# below. Update pinned release URLs explicitly.
+# For registry installs, create a Dependabot secret GH_PACKAGES_TOKEN with
+# read:packages access to the packages you use. Dependabot cannot use the
+# workflow's GITHUB_TOKEN. Example for a repository you administer:
+#   gh secret set GH_PACKAGES_TOKEN --app dependabot -R OWNER/REPO
+#
+# If private registry resolution fails in bun updates, separate deployment
+# from Dependabot by deploying a CI-published Railway bundle instead of using
+# Railway's Wait for CI on main.
+version: 2
+registries:
+  github-packages:
+    type: npm-registry
+    url: https://npm.pkg.github.com
+    token: ${{ secrets.GH_PACKAGES_TOKEN }}
+updates:
+  - package-ecosystem: npm # or: bun
+    directory: /
+    registries: [github-packages]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Optional: keep this ignore when the reusable workflow is private or you
+    # manage its pinned revision yourself. The major tag moves on release.
+    ignore:
+      - dependency-name: "shcallaway/mcp-kit*"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

@@ -1,0 +1,98 @@
+{
+  "name": "@shcallaway/mcp-kit",
+  "version": "0.10.0",
+  "description": "Shared runtime helpers, CI workflows and tailnet sidecars for self-hosted MCP servers",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shcallaway/mcp-kit.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./auth": {
+      "types": "./dist/auth.d.ts",
+      "import": "./dist/auth.js"
+    },
+    "./db": {
+      "types": "./dist/db.d.ts",
+      "import": "./dist/db.js"
+    },
+    "./public-surface": {
+      "types": "./dist/public-surface.d.ts",
+      "import": "./dist/public-surface.js"
+    },
+    "./smart-fhir": {
+      "types": "./dist/smart-fhir/index.d.ts",
+      "import": "./dist/smart-fhir/index.js"
+    },
+    "./telemetry": {
+      "types": "./dist/telemetry/index.d.ts",
+      "import": "./dist/telemetry/index.js"
+    },
+    "./telemetry/register": {
+      "types": "./dist/telemetry/register.d.ts",
+      "import": "./dist/telemetry/register.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": [
+    "./dist/telemetry/register.js"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check --diagnostic-level=warn --error-on-warnings",
+    "lint:fix": "biome check --write",
+    "prepack": "npm run build",
+    "build:standalone": "sh scripts/build-standalone.sh"
+  },
+  "peerDependencies": {
+    "better-auth": ">=1.6.0 <2",
+    "pg": ">=8"
+  },
+  "peerDependenciesMeta": {
+    "better-auth": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.15",
+    "@types/node": "^26.6.5",
+    "@types/pg": "^8.15.0",
+    "better-auth": "^1.7.10",
+    "esbuild": "^0.28.2",
+    "pg": "^8.16.0",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/api-logs": "^0.223.2",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-logs-otlp-proto": "^0.302.0",
+    "@opentelemetry/exporter-metrics-otlp-proto": "^0.302.0",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-logs": "^3.1.2",
+    "@opentelemetry/sdk-metrics": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2"
+  }
+}

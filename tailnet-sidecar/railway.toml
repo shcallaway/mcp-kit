@@ -1,0 +1,11 @@
+# Config as code for the sidecar service. Source: this repo, root directory
+# `tailnet-sidecar`. Attach a volume at /var/lib/tailscale. No public domain.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+watchPatterns = ["/tailnet-sidecar/**"]
+
+[deploy]
+# The entry script exits non-zero when tailscaled dies or the node is not
+# Running for TS_UNHEALTHY_SECONDS; this restarts it.
+restartPolicyType = "ALWAYS"

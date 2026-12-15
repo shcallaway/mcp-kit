@@ -1,0 +1,37 @@
+# Example caller for the reusable workflow. Pin mcp-kit to a full commit SHA
+# (the commit the v0 tag points at) with a `# v0` comment, never the bare tag.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  ci:
+    uses: shcallaway/mcp-kit/.github/workflows/mcp-server-ci.yml@<full-sha> # v0
+    with:
+      runtime: node # or bun (then also set an explicit bun-version)
+      node-version-file: .node-version
+      github-packages: false # set true if installing from npm.pkg.github.com
+      # gui-ui: true # only for repositories with the GUI build/check scripts
+      audit: npm audit --omit=dev --audit-level=high # bun: bun audit --audit-level=high
+      build: npm run build
+      # Railway bundle: CI builds a credential-free deploy tree and publishes it
+      # to the `railway-bundle` branch (Railway never sees a registry token).
+      # bundle: bash scripts/build-railway-bundle.sh
+    # In GitHub Packages mode, only when the caller token lacks package Read:
+    # secrets:
+    #   packages-token: ${{ secrets.GH_PACKAGES_TOKEN }}
+
+  # deploy:
+  #   needs: ci
+  #   if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  #   permissions:
+  #     contents: write
+  #   uses: shcallaway/mcp-kit/.github/workflows/publish-railway-bundle.yml@<full-sha> # v0
