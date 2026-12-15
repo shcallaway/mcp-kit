@@ -1,6 +1,6 @@
 {
   "name": "@shcallaway/mcp-kit",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Shared runtime helpers, CI workflows and tailnet sidecars for self-hosted MCP servers",
   "type": "module",
   "license": "MIT",

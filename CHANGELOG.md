@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.10.1
+
+- First public release.
+- Publish versioned container images for the tailnet redirect and sidecar.
+
 ## 0.10.0
 
 - Add MIT licensing and public installation and configuration documentation.

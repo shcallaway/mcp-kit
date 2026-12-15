@@ -7,13 +7,64 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
+  images:
+    name: Build ${{ matrix.component }} image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [tailnet-redirect, tailnet-sidecar]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build version and revision tags
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version package.json)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-$COMPONENT"
+          # Only tracked files from this component enter the build context.
+          git archive "$GITHUB_SHA:$COMPONENT" | docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
+            -t "$image:$version" -t "$image:$GITHUB_SHA" -
+      - name: Push both tags to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version package.json)
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-$COMPONENT"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          docker push "$image:$version"
+          docker push "$image:$GITHUB_SHA"
+
   release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
