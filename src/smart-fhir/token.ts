@@ -8,10 +8,7 @@ import {
 import type { SmartConfiguration, SmartTokenSet } from "./types.js";
 
 export type ClientAuthMethod =
-  | "private_key_jwt"
-  | "client_secret_basic"
-  | "client_secret_post"
-  | "none";
+  "private_key_jwt" | "client_secret_basic" | "client_secret_post" | "none";
 
 /**
  * How this app authenticates at the token endpoint. Give `key` for
