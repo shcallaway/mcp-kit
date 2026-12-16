@@ -165,8 +165,8 @@ registry token to Railway.
 
 ## Tailscale containers
 
-| Directory                                      | Purpose                                                                                     |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Directory                                         | Purpose                                                                                     |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | [tailnet-sidecar](../tailnet-sidecar/README.md)   | Expose one private backend using Tailscale Serve, or forward OTLP to your tailnet collector |
 | [tailnet-edge](../tailnet-edge/README.md)         | Serve wildcard custom domains on a tailnet and proxy by hostname label                      |
 | [tailnet-redirect](../tailnet-redirect/README.md) | Public HTTPS shortcuts that redirect to private tailnet names, not a proxy                  |

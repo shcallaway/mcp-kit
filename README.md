@@ -47,11 +47,11 @@ Import runtime helpers from `@shcallaway/mcp-kit` or use a [module entry point](
 
 ## Configuration
 
-| Variable | Purpose |
-| --- | --- |
-| `PUBLIC_HOSTS`, `PUBLIC_PATHS` | Restrict the routes served on listed hosts |
-| `BLOCKED_HOSTS`, `BLOCKED_PATHS` | Block routes on listed hosts |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Turn on telemetry with a collector you configure |
+| Variable                         | Purpose                                          |
+| -------------------------------- | ------------------------------------------------ |
+| `PUBLIC_HOSTS`, `PUBLIC_PATHS`   | Restrict the routes served on listed hosts       |
+| `BLOCKED_HOSTS`, `BLOCKED_PATHS` | Block routes on listed hosts                     |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`    | Turn on telemetry with a collector you configure |
 
 See the [configuration reference](docs/reference.md#configuration) for auth, ingress, SMART on FHIR and telemetry settings.
 
