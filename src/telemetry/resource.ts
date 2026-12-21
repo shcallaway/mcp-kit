@@ -5,12 +5,17 @@ type Env = Record<string, string | undefined>;
 /** Telemetry is on only when an OTLP endpoint is configured (any signal). Everything else is a no-op. */
 export function isTelemetryEnabled(env: Env = process.env): boolean {
   if (env.OTEL_SDK_DISABLED === "true") return false;
-  return Boolean(
-    env.OTEL_EXPORTER_OTLP_ENDPOINT ||
-    env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT ||
-    env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ||
+  return [
+    env.OTEL_EXPORTER_OTLP_ENDPOINT,
+    env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
+    env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT,
     env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
-  );
+  ].some(isSet);
+}
+
+/** An env var counts as set only when it is not empty. */
+function isSet(value: string | undefined): value is string {
+  return value !== undefined && value !== "";
 }
 
 export function signalEnabled(
@@ -19,9 +24,9 @@ export function signalEnabled(
 ): boolean {
   if (!isTelemetryEnabled(env)) return false;
   if (env[`OTEL_${signal.toUpperCase()}_EXPORTER`] === "none") return false;
-  return Boolean(
-    env.OTEL_EXPORTER_OTLP_ENDPOINT ||
-    env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`],
+  return (
+    isSet(env.OTEL_EXPORTER_OTLP_ENDPOINT) ||
+    isSet(env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`])
   );
 }
 
@@ -38,13 +43,23 @@ export function exporterHosts(env: Env = process.env): string[] {
     if (!url) continue;
     try {
       hosts.push(new URL(url).hostname);
-    } catch {}
+    } catch {
+      // not a URL: nothing to exclude
+    }
   }
   return hosts;
 }
 
 export function runtimeName(): "bun" | "nodejs" {
   return (globalThis as { Bun?: unknown }).Bun ? "bun" : "nodejs";
+}
+
+function serviceName(env: Env, fallbackName: string | undefined): string {
+  const project = env.RAILWAY_PROJECT_NAME;
+  const service = env.RAILWAY_SERVICE_NAME;
+  if (!isSet(project)) return fallbackName ?? basename(process.cwd());
+  const main = !isSet(service) || service === "api" || service === project;
+  return main ? project : `${project}-${service}`;
 }
 
 /**
@@ -59,14 +74,8 @@ export function resourceAttributes(
   env: Env = process.env,
   fallbackName?: string,
 ): Record<string, string | number> {
-  const project = env.RAILWAY_PROJECT_NAME;
   const service = env.RAILWAY_SERVICE_NAME;
-  const main = !service || service === "api" || service === project;
-  const name = project
-    ? main
-      ? project
-      : `${project}-${service}`
-    : (fallbackName ?? basename(process.cwd()) ?? "unknown_service");
+  const name = serviceName(env, fallbackName);
   const environment =
     env.RAILWAY_ENVIRONMENT_NAME ?? env.NODE_ENV ?? "development";
   const attrs: Record<string, string | number> = {

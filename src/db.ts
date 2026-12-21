@@ -2,6 +2,11 @@
 // peer dependency, so the root entry point never loads it.
 import pg from "pg";
 
+// pg is CommonJS: take the constructor from the default export, which works on
+// every pg 8.x (named ESM exports only exist in newer releases).
+// oxlint-disable-next-line import/no-named-as-default-member -- pg's peer range includes 8.x releases without ESM named exports
+const { Pool } = pg;
+
 export interface PgPoolOptions extends pg.PoolConfig {
   /** Log scope for idle-client errors, e.g. "db". */
   label?: string;
@@ -18,7 +23,7 @@ export function createPgPool(
   options: PgPoolOptions = {},
 ): pg.Pool {
   const { label = "db", ...config } = options;
-  const pool = new pg.Pool({
+  const pool = new Pool({
     connectionString,
     max: 10,
     idleTimeoutMillis: 30_000,
@@ -53,7 +58,7 @@ export async function withAdvisoryLock<T>(
   } finally {
     await client
       .query(`SELECT pg_advisory_unlock(${sqlKey})`, [lock])
-      .catch(() => {});
+      .catch(() => undefined);
     client.release();
   }
 }

@@ -91,5 +91,5 @@ export function routeOf(rawUrl: string): string {
   const path = rawUrl.split("?")[0]?.split("#")[0] ?? "/";
   const base = path.startsWith("http") ? new URL(path).pathname : path;
   const segments = base.split("/").filter(Boolean).slice(0, 4);
-  return `/${segments.map((s) => (ID_SEGMENT.test(s) ? ":id" : s.length > 40 ? ":id" : s)).join("/")}`;
+  return `/${segments.map((s) => (ID_SEGMENT.test(s) || s.length > 40 ? ":id" : s)).join("/")}`;
 }

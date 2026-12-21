@@ -119,7 +119,8 @@ export function validateHealthRecordArgs(
     if (value === undefined || value === null) continue;
     const p = props[key]!;
     if (p.type === "string") {
-      if (typeof value !== "string") throw new TypeError(`"${key}" must be text`);
+      if (typeof value !== "string")
+        throw new TypeError(`"${key}" must be text`);
       if (value.length > 500) throw new Error(`"${key}" is too long`);
       if (Array.isArray(p.enum) && !p.enum.includes(value)) {
         throw new Error(`"${key}" must be one of ${p.enum.join(", ")}`);

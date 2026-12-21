@@ -143,26 +143,38 @@ export function blockedSurfaceFromEnv(
   }
   const { hosts, hostSuffixes } = parseHostList("BLOCKED_HOSTS", rawHosts);
 
+  const { paths, pathPrefixes } = parseBlockedPaths(rawPaths);
+  return { hosts, hostSuffixes, paths, pathPrefixes };
+}
+
+function isInvalidBlockedPath(entry: string, path: string): boolean {
+  return (
+    !entry.startsWith("/") ||
+    /[?#*\s\\%]/.test(path) ||
+    path.includes("//") ||
+    path.split("/").some((segment) => segment === "." || segment === "..") ||
+    path === "/" ||
+    path === ""
+  );
+}
+
+function parseBlockedPaths(rawPaths: string[]): {
+  paths: Set<string>;
+  pathPrefixes: string[];
+} {
   const paths = new Set<string>();
   const pathPrefixes: string[] = [];
   for (const entry of rawPaths) {
     const prefix = entry.endsWith("/*");
     const path = (prefix ? entry.slice(0, -2) : entry).toLowerCase();
-    if (
-      !entry.startsWith("/") ||
-      /[?#*\s\\%]/.test(path) ||
-      path.includes("//") ||
-      path.split("/").some((segment) => segment === "." || segment === "..") ||
-      path === "/" ||
-      path === ""
-    ) {
+    if (isInvalidBlockedPath(entry, path)) {
       throw new Error(`BLOCKED_PATHS: invalid path "${entry}"`);
     }
     const bare = path.endsWith("/") ? path.slice(0, -1) : path;
     if (prefix) pathPrefixes.push(bare);
     else paths.add(bare);
   }
-  return { hosts, hostSuffixes, paths, pathPrefixes };
+  return { paths, pathPrefixes };
 }
 
 /**
@@ -316,7 +328,10 @@ export function publicSurfaceExpress(
     res: NodeLikeResponse,
     next: (error?: unknown) => void,
   ) => {
-    if (!surface && !blocked) return next();
+    if (!surface && !blocked) {
+      next();
+      return;
+    }
     const host = Array.isArray(req.headers.host)
       ? req.headers.host[0]
       : req.headers.host;

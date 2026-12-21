@@ -110,7 +110,12 @@ async function start(options: TelemetryOptions): Promise<Shutdown | undefined> {
     diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.DEBUG);
 
   const [
-    { resourceFromAttributes, detectResources, envDetector },
+    {
+      resourceFromAttributes,
+      detectResources,
+      resourceAttributesEnvDetector,
+      serviceNameEnvDetector,
+    },
     core,
     ctxHooks,
   ] = await Promise.all([
@@ -120,7 +125,11 @@ async function start(options: TelemetryOptions): Promise<Shutdown | undefined> {
   ]);
   const resource = resourceFromAttributes(
     resourceAttributes(process.env, options.serviceName),
-  ).merge(detectResources({ detectors: [envDetector] }));
+  ).merge(
+    detectResources({
+      detectors: [resourceAttributesEnvDetector, serviceNameEnvDetector],
+    }),
+  );
   const closers: Shutdown[] = [];
 
   context.setGlobalContextManager(
@@ -191,8 +200,9 @@ async function start(options: TelemetryOptions): Promise<Shutdown | undefined> {
       ],
     });
     logs.setGlobalLoggerProvider(provider);
+    const serviceName = resource.attributes["service.name"];
     mirrorConsole(
-      String(resource.attributes["service.name"] ?? "app"),
+      typeof serviceName === "string" ? serviceName : "app",
       logMode,
     );
     closers.push(() => provider.shutdown());
