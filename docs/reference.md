@@ -120,8 +120,13 @@ bun --preload @shcallaway/mcp-kit/telemetry/register src/index.ts
 - `MCPKIT_OTEL_LOG_MODE`: `full` (default), `metadata` (minimize log content),
   or `off`. Scrubbing is not a guarantee against sensitive free-form logs.
   Request/response bodies, tool arguments and results are not captured by the
-  instrumentation. A standalone `mcp-kit-telemetry.mjs` release asset is also
-  available; install the OTel dependencies listed in its header.
+  instrumentation. Services should depend on `@shcallaway/mcp-kit` and preload
+  `@shcallaway/mcp-kit/telemetry/register` instead of committing a copy of the
+  telemetry file. Install the package from the public release tarball (no
+  registry token needed). The single-file build is exported as
+  `@shcallaway/mcp-kit/telemetry/standalone` and is also attached to every
+  release as `mcp-kit-telemetry.mjs`; it needs the OTel dependencies listed in
+  its header.
 
 ## Reusable CI
 
@@ -141,7 +146,9 @@ jobs:
       build: npm run build
 ```
 
-This runs `npm ci`, lint and typecheck by default; `runtime: bun` switches to
+This runs `npm ci`, lint and typecheck by default (set `lint: ""` and
+`typecheck: ""` when the repo calls `shcallaway/lint`'s `checks.yml` instead,
+so they do not run twice); `runtime: bun` switches to
 Bun and a frozen install. The caller can set `install`, `audit`, `build`, optional
 Postgres and `gui-ui` inputs. Use `github-packages: false` for public tarballs
 or public dependencies: the workflow won't write registry auth or forward a
@@ -174,5 +181,9 @@ registry token to Railway.
 ## Build from source
 
 Use Node.js 24 (see `.node-version`): `npm ci`, `npm run typecheck`,
-`npm run lint`, and `npm run build`. `npm pack` rebuilds the distribution;
-`npm run build:standalone` produces the telemetry single-file build.
+`npm run lint`, and `npm run build`. `npm run lint` is `shcallaway-lint check`
+(Oxlint, Oxfmt, typed Oxlint, tsc and knip from
+[shcallaway/lint](https://github.com/shcallaway/lint)); `build` runs it first.
+The Go forwarder is checked with gofmt, `go vet` and golangci-lint (staticcheck)
+in CI. `npm pack` rebuilds the distribution; `npm run build:standalone`
+produces the telemetry single-file build.

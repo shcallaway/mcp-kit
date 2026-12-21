@@ -204,7 +204,9 @@ export function createPortalAuth(
     },
     session: { cookieCache: { enabled: false } },
     databaseHooks: {
-      user: { create: { before: async (user) => isAllowed(user.email) } },
+      user: {
+        create: { before: (user) => Promise.resolve(isAllowed(user.email)) },
+      },
       session: {
         create: {
           before: async (session) => {
@@ -233,7 +235,7 @@ export function createPortalAuth(
           ]
         : []),
     ],
-  }) as unknown as PortalAuth;
+  });
 }
 
 /** Creates/updates better-auth's own tables (additive only). */

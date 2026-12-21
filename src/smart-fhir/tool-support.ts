@@ -145,7 +145,7 @@ export function requiredStr(args: Args, key: string): string {
 export const int = (v: unknown, def: number) =>
   typeof v === "number" && Number.isInteger(v) ? v : def;
 
-export function sinceDate(v: unknown): string | null {
+function sinceDate(v: unknown): string | null {
   const s = str(v);
   if (s === undefined) return null;
   if (s.length === 4) return `${s}-01-01`;
@@ -164,7 +164,7 @@ export interface Scope {
   connections: ConnectionInfo[];
 }
 
-export function labelOf(c: ConnectionInfo): string {
+function labelOf(c: ConnectionInfo): string {
   return c.label ?? c.id;
 }
 
@@ -211,7 +211,7 @@ export function emptyHint(ctx: HealthRecordToolContext, s: Scope): string {
   return "";
 }
 
-export function categories(r: FhirResource): string[] {
+function categories(r: FhirResource): string[] {
   const cats =
     (r.category as CodeableConcept[] | CodeableConcept | undefined) ?? [];
   const list = Array.isArray(cats) ? cats : [cats];

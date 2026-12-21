@@ -1,6 +1,6 @@
 {
   "name": "@shcallaway/mcp-kit",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Shared runtime helpers, CI workflows and tailnet sidecars for self-hosted MCP servers",
   "type": "module",
   "license": "MIT",
@@ -45,6 +45,9 @@
       "types": "./dist/telemetry/register.d.ts",
       "import": "./dist/telemetry/register.js"
     },
+    "./telemetry/standalone": {
+      "import": "./dist/standalone/mcp-kit-telemetry.mjs"
+    },
     "./package.json": "./package.json"
   },
   "sideEffects": [
@@ -54,11 +57,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "shcallaway-lint check && rm -rf dist && tsc -p tsconfig.json",
+    "build": "shcallaway-lint check && rm -rf dist && tsc -p tsconfig.json && npm run build:standalone",
     "typecheck": "tsc --noEmit",
     "lint": "shcallaway-lint check",
     "prepack": "npm run build",
-    "build:standalone": "sh scripts/build-standalone.sh",
+    "build:standalone": "esbuild src/telemetry/register.ts --bundle --platform=node --format=esm --target=es2022 --external:'@opentelemetry/*' --external:'@modelcontextprotocol/*' --outfile=dist/standalone/mcp-kit-telemetry.mjs --banner:js=\"// GENERATED from @shcallaway/mcp-kit v$(node -p 'require(\"./package.json\").version') (src/telemetry). Do not edit or commit a copy: depend on @shcallaway/mcp-kit and import @shcallaway/mcp-kit/telemetry/register, or /telemetry/standalone for this single file.\n// Requires: $(node -p 'Object.entries(require(\"./package.json\").dependencies).map(([n,v])=>n+\"@\"+v).join(\" \")')\n// Use: bun --preload ./mcp-kit-telemetry.mjs ...  |  node --import ./mcp-kit-telemetry.mjs ...\"",
     "check": "shcallaway-lint check"
   },
   "peerDependencies": {

@@ -31,7 +31,7 @@ export function redactString(input: string): string {
   return out.replace(KEYED_SECRET, "$1[redacted]");
 }
 
-export function isSecretKey(key: string): boolean {
+function isSecretKey(key: string): boolean {
   return SECRET_KEY.test(key);
 }
 

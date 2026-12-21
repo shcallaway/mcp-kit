@@ -50,7 +50,7 @@ export function exporterHosts(env: Env = process.env): string[] {
   return hosts;
 }
 
-export function runtimeName(): "bun" | "nodejs" {
+function runtimeName(): "bun" | "nodejs" {
   return (globalThis as { Bun?: unknown }).Bun ? "bun" : "nodejs";
 }
 

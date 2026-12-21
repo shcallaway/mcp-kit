@@ -63,14 +63,18 @@ export interface TelemetryOptions {
 
 /** Structured logger: one JSON line on console (mirrored to OTLP when enabled). */
 export const logger = {
-  debug: (event: string, fields?: Record<string, unknown>) =>
-    emit("debug", event, fields),
-  info: (event: string, fields?: Record<string, unknown>) =>
-    emit("info", event, fields),
-  warn: (event: string, fields?: Record<string, unknown>) =>
-    emit("warn", event, fields),
-  error: (event: string, fields?: Record<string, unknown>) =>
-    emit("error", event, fields),
+  debug: (event: string, fields?: Record<string, unknown>) => {
+    emit("debug", event, fields);
+  },
+  info: (event: string, fields?: Record<string, unknown>) => {
+    emit("info", event, fields);
+  },
+  warn: (event: string, fields?: Record<string, unknown>) => {
+    emit("warn", event, fields);
+  },
+  error: (event: string, fields?: Record<string, unknown>) => {
+    emit("error", event, fields);
+  },
 };
 
 function emit(

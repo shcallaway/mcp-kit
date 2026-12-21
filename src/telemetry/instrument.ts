@@ -316,8 +316,12 @@ export function patchNodeHttpServer(): void {
       ended = true;
       active.end(aborted && !res.writableFinished ? 499 : res.statusCode);
     };
-    res.once("finish", () => finish(false));
-    res.once("close", () => finish(true));
+    res.once("finish", () => {
+      finish(false);
+    });
+    res.once("close", () => {
+      finish(true);
+    });
     return context.with(active.ctx, () => original.call(this, event, ...args));
   } as typeof proto.emit;
 }
@@ -379,8 +383,9 @@ export function patchFetch(ignoredHosts: string[]): void {
         init?.headers ?? (input instanceof Request ? input.headers : undefined),
       );
       propagation.inject(ctx, headers, {
-        set: (carrier: Headers, key: string, value: string) =>
-          carrier.set(key, value),
+        set: (carrier: Headers, key: string, value: string) => {
+          carrier.set(key, value);
+        },
       });
       if (init || !(input instanceof Request)) nextInit = { ...init, headers };
       else nextInput = new Request(input, { headers });
@@ -402,7 +407,7 @@ export function patchFetch(ignoredHosts: string[]): void {
       span.end();
     }
   };
-  globalThis.fetch = Object.assign(wrapped, original) as typeof fetch;
+  globalThis.fetch = Object.assign(wrapped, original);
 }
 
 function hostFromArgs(args: unknown[]): string | undefined {
@@ -563,19 +568,25 @@ export function registerRuntimeMetrics(meter: Meter): () => void {
       unit: "By",
       description: "Resident set size",
     })
-    .addCallback((r) => r.observe(process.memoryUsage().rss));
+    .addCallback((r) => {
+      r.observe(process.memoryUsage().rss);
+    });
   meter
     .createObservableGauge("process.runtime.heap.used", {
       unit: "By",
       description: "JS heap in use",
     })
-    .addCallback((r) => r.observe(process.memoryUsage().heapUsed));
+    .addCallback((r) => {
+      r.observe(process.memoryUsage().heapUsed);
+    });
   meter
     .createObservableGauge("process.uptime", {
       unit: "s",
       description: "Process uptime",
     })
-    .addCallback((r) => r.observe(process.uptime()));
+    .addCallback((r) => {
+      r.observe(process.uptime());
+    });
   meter
     .createObservableCounter("process.cpu.time", {
       unit: "s",
@@ -595,5 +606,7 @@ export function registerRuntimeMetrics(meter: Meter): () => void {
       r.observe(lagMax / 1000);
       lagMax = 0;
     });
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+  };
 }

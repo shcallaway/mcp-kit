@@ -258,21 +258,21 @@ export function listenOnChannel(
   if (!/^[a-z_][a-z0-9_]*$/.test(channel)) throw new Error("Invalid channel");
   const event = options.event ?? channel;
   const log = options.logger ?? defaultLogger;
-  const state = { stopped: false };
+  const state = { stopped: false, again: false };
   let client: pg.PoolClient | null = null;
   let running = false;
-  let again = false;
+  const shouldRerun = () => state.again && !state.stopped;
   const wake = async () => {
     if (running) {
-      again = true;
+      state.again = true;
       return;
     }
     running = true;
     try {
       do {
-        again = false;
+        state.again = false;
         await onWake();
-      } while (again && !state.stopped);
+      } while (shouldRerun());
     } catch (error) {
       log(`${event}.wake_failed`, {
         error: error instanceof SmartHttpError ? error.status : "exception",

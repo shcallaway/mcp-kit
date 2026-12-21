@@ -11,15 +11,51 @@ permissions:
   packages: read
 
 jobs:
+  checks:
+    uses: shcallaway/lint/.github/workflows/checks.yml@82de604b42071231c864c6f01527770d862cb480 # v0.1.6
+    permissions:
+      contents: read
+      packages: read
+
   ci:
-    # Dogfoods the reusable workflow consumers call.
+    # Dogfoods the reusable workflow consumers call. Lint and typecheck live in
+    # the `checks` job above (the build step also runs them).
     uses: ./.github/workflows/mcp-server-ci.yml
     with:
       runtime: node
       github-packages: false
       node-version-file: .node-version
+      lint: ""
+      typecheck: ""
       audit: npm audit --omit=dev --audit-level=high
       build: npm run build && npm pack --dry-run
+
+  otlp-forward:
+    # The Go OTLP forwarder: gofmt, go vet and staticcheck (via golangci-lint).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: tailnet-sidecar/otlp-forward
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tailnet-sidecar/otlp-forward/go.mod
+          cache: false
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt needed: $unformatted"
+            exit 1
+          fi
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+          working-directory: tailnet-sidecar/otlp-forward
 
   tailnet-sidecar:
     # Build check only: the image runs on Railway, there is nothing to test
