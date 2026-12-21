@@ -16,8 +16,8 @@ export const parseList = (value?: string): string[] =>
 
 /** True when `email` is on the allowlist (or the list contains "*"). */
 export function isAllowedEmail(allowed: string[], email: string): boolean {
-  const normalized = allowed.map((entry) => entry.toLowerCase());
-  return normalized.includes("*") || normalized.includes(email.toLowerCase());
+  const normalized = new Set(allowed.map((entry) => entry.toLowerCase()));
+  return normalized.has("*") || normalized.has(email.toLowerCase());
 }
 
 export interface PortalAuthConfigOptions {

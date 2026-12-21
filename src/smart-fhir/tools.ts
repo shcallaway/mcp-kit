@@ -104,7 +104,7 @@ export function validateHealthRecordArgs(
 ): Args {
   const args = (raw ?? {}) as Args;
   if (typeof args !== "object" || Array.isArray(args)) {
-    throw new Error("arguments must be an object");
+    throw new TypeError("arguments must be an object");
   }
   const props = op.inputSchema.properties;
   for (const key of Object.keys(args)) {
@@ -119,7 +119,7 @@ export function validateHealthRecordArgs(
     if (value === undefined || value === null) continue;
     const p = props[key]!;
     if (p.type === "string") {
-      if (typeof value !== "string") throw new Error(`"${key}" must be text`);
+      if (typeof value !== "string") throw new TypeError(`"${key}" must be text`);
       if (value.length > 500) throw new Error(`"${key}" is too long`);
       if (Array.isArray(p.enum) && !p.enum.includes(value)) {
         throw new Error(`"${key}" must be one of ${p.enum.join(", ")}`);
@@ -129,7 +129,7 @@ export function validateHealthRecordArgs(
       }
     } else if (p.type === "integer") {
       if (!Number.isInteger(value))
-        throw new Error(`"${key}" must be an integer`);
+        throw new TypeError(`"${key}" must be an integer`);
       const n = value as number;
       if (typeof p.minimum === "number" && n < p.minimum)
         throw new Error(`"${key}" must be >= ${p.minimum}`);
