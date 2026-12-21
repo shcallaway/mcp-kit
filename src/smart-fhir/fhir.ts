@@ -25,6 +25,8 @@ export interface FhirClientOptions {
  * refresh on 401, retries with backoff, and Bundle `next` paging that
  * refuses to follow links off the server's origin (the token would leak).
  */
+const isRetryableStatus = (status: number) => status === 429 || status >= 500;
+
 /** Delay before retrying a 429/5xx: Retry-After (capped at 60s) or exponential backoff. */
 function retryDelayMs(res: Response, attempt: number): number {
   const retryAfter = Number(res.headers.get("retry-after"));
@@ -90,7 +92,7 @@ export class FhirClient {
         rejected = token;
         continue;
       }
-      if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
+      if (isRetryableStatus(res.status) && attempt < maxRetries) {
         await sleep(retryDelayMs(res, attempt));
         continue;
       }

@@ -101,12 +101,18 @@ export function ref(r: FhirResource): string {
 }
 
 export function formatQuantity(q: Quantity | undefined): string {
-  if (!q || q.value === undefined) return "";
-  return `${q.comparator ?? ""}${q.value}${q.unit ? ` ${q.unit}` : q.code ? ` ${q.code}` : ""}`;
+  if (q?.value === undefined) return "";
+  return `${q.comparator ?? ""}${q.value}${quantityUnit(q)}`;
+}
+
+function quantityUnit(q: Quantity): string {
+  if (q.unit) return ` ${q.unit}`;
+  if (q.code) return ` ${q.code}`;
+  return "";
 }
 
 function valueText(x: Record<string, unknown>): string {
-  if (x.valueQuantity) return formatQuantity(x.valueQuantity as Quantity);
+  if (x.valueQuantity) return formatQuantity(x.valueQuantity);
   if (x.valueCodeableConcept) return codeText(asCC(x.valueCodeableConcept));
   if (typeof x.valueString === "string") return x.valueString;
   if (typeof x.valueBoolean === "boolean") return x.valueBoolean ? "yes" : "no";
@@ -152,10 +158,14 @@ export function referenceRangeText(obs: FhirResource): string {
   const high = rr.high?.value;
   const unit = rr.high?.unit ?? rr.low?.unit ?? "";
   if (low !== undefined && high !== undefined)
-    return `${low}–${high}${unit ? ` ${unit}` : ""}`;
-  if (low !== undefined) return `≥${low}${unit ? ` ${unit}` : ""}`;
-  if (high !== undefined) return `≤${high}${unit ? ` ${unit}` : ""}`;
+    return withUnit(`${low}–${high}`, unit);
+  if (low !== undefined) return withUnit(`≥${low}`, unit);
+  if (high !== undefined) return withUnit(`≤${high}`, unit);
   return "";
+}
+
+function withUnit(text: string, unit: string): string {
+  return unit ? `${text} ${unit}` : text;
 }
 
 const FLAG_CODES = new Set(["H", "HH", "L", "LL", "A", "AA", "HU", "LU"]);
@@ -168,12 +178,10 @@ const FLAG_CODES = new Set(["H", "HH", "L", "LL", "A", "AA", "HU", "LU"]);
 export function labFlag(obs: FhirResource): string {
   const x = obs as R;
   const interp = (x.interpretation as CodeableConcept[] | undefined) ?? [];
-  for (const cc of interp) {
-    for (const c of cc.coding ?? []) {
-      if (c.code && FLAG_CODES.has(c.code.toUpperCase()))
-        return c.code.toUpperCase();
-    }
-  }
+  const coded = interp
+    .flatMap((cc) => cc.coding ?? [])
+    .find((c) => c.code && FLAG_CODES.has(c.code.toUpperCase()));
+  if (coded?.code) return coded.code.toUpperCase();
   const value = (x.valueQuantity as Quantity | undefined)?.value;
   const rr = (x.referenceRange as RefRange[] | undefined)?.[0];
   if (typeof value === "number" && rr) {
@@ -193,8 +201,11 @@ export function formatLab(obs: FhirResource): string {
   const range = referenceRangeText(obs);
   const flag = labFlag(obs);
   const status =
-    x.status && x.status !== "final" && x.status !== "amended"
-      ? ` (${String(x.status)})`
+    typeof x.status === "string" &&
+    x.status !== "" &&
+    x.status !== "final" &&
+    x.status !== "amended"
+      ? ` (${x.status})`
       : "";
   return `${date} ${name}${code ? ` (${code})` : ""}: ${value}${
     range ? ` [ref ${range}]` : ""
@@ -206,7 +217,7 @@ function byDateDesc(a: FhirResource, b: FhirResource): number {
 }
 
 export function formatLabs(observations: FhirResource[]): string {
-  return [...observations].sort(byDateDesc).map(formatLab).join("\n");
+  return observations.toSorted(byDateDesc).map(formatLab).join("\n");
 }
 
 /** "2023-05-02 Type 2 diabetes (ICD-10 E11.9) — active, confirmed; onset 2021-01 — Condition/x" */
@@ -238,7 +249,7 @@ export function formatCondition(c: FhirResource): string {
 }
 
 export function formatConditions(conditions: FhirResource[]): string {
-  return [...conditions].sort(byDateDesc).map(formatCondition).join("\n");
+  return conditions.toSorted(byDateDesc).map(formatCondition).join("\n");
 }
 
 /** "2021-04-10 COVID-19 mRNA (CVX 208) — completed, dose 2 — Immunization/x" */
@@ -258,7 +269,7 @@ export function formatImmunization(i: FhirResource): string {
 }
 
 export function formatImmunizations(items: FhirResource[]): string {
-  return [...items].sort(byDateDesc).map(formatImmunization).join("\n");
+  return items.toSorted(byDateDesc).map(formatImmunization).join("\n");
 }
 
 /** "Penicillin — high criticality; hives — AllergyIntolerance/x" */
@@ -335,6 +346,44 @@ export interface MedicationGroup {
   dispenses: number;
 }
 
+const activeRank = (status: string) => (status === "active" ? 0 : 1);
+
+function medicationName(
+  r: FhirResource,
+  cc: CodeableConcept | undefined,
+): string {
+  const unresolved = (r as R).medicationReference as Reference | undefined;
+  return (
+    codeText(cc) ||
+    (unresolved?.reference
+      ? `${unresolved.reference} (unresolved)`
+      : "Unknown medication")
+  );
+}
+
+/** Folds one medication resource into its group: counts, date span, latest status and sig. */
+function addToGroup(
+  g: MedicationGroup & { latest: string },
+  r: FhirResource,
+  date: string,
+): void {
+  g.refs.push(ref(r));
+  if (r.resourceType === "MedicationRequest") g.requests++;
+  else if (r.resourceType === "MedicationStatement") g.statements++;
+  else if (r.resourceType === "MedicationDispense") g.dispenses++;
+  if (date && (!g.firstDate || date < g.firstDate)) g.firstDate = date;
+  if (date >= g.lastDate) g.lastDate = date;
+  // Latest request/statement drives status and sig; fills don't.
+  if (r.resourceType !== "MedicationDispense" && date >= g.latest) {
+    g.latest = date;
+    const status = (r as R).status;
+    if (typeof status === "string") g.status = status;
+    g.dosage = dosageText(r) || g.dosage;
+  } else if (!g.dosage) {
+    g.dosage = dosageText(r);
+  }
+}
+
 /**
  * Groups medication resources by RxNorm code (else by lower-cased name).
  * Pass Medication resources too, so medicationReference resolves.
@@ -348,18 +397,13 @@ export function groupMedications(resources: FhirResource[]): MedicationGroup[] {
   const groups = new Map<string, MedicationGroup & { latest: string }>();
   const sorted = resources
     .filter((r) => r.resourceType !== "Medication")
-    .sort((a, b) =>
+    .toSorted((a, b) =>
       (resourceDate(a) ?? "").localeCompare(resourceDate(b) ?? ""),
     );
   for (const r of sorted) {
     const cc = medicationConcept(r, meds);
     const rx = codingFor(cc, SYSTEMS.rxnorm)?.code ?? null;
-    const unresolved = (r as R).medicationReference as Reference | undefined;
-    const name =
-      codeText(cc) ||
-      (unresolved?.reference
-        ? `${unresolved.reference} (unresolved)`
-        : "Unknown medication");
+    const name = medicationName(r, cc);
     const key = rx ? `rxnorm:${rx}` : `name:${name.toLowerCase()}`;
     const date = fhirDate(resourceDate(r));
     let g = groups.get(key);
@@ -380,33 +424,15 @@ export function groupMedications(resources: FhirResource[]): MedicationGroup[] {
       };
       groups.set(key, g);
     }
-    g.refs.push(ref(r));
-    if (r.resourceType === "MedicationRequest") g.requests++;
-    else if (r.resourceType === "MedicationStatement") g.statements++;
-    else if (r.resourceType === "MedicationDispense") g.dispenses++;
-    if (date && (!g.firstDate || date < g.firstDate)) g.firstDate = date;
-    if (date >= g.lastDate) g.lastDate = date;
-    // Latest request/statement drives status and sig; fills don't.
-    if (r.resourceType !== "MedicationDispense" && date >= g.latest) {
-      g.latest = date;
-      g.status =
-        typeof (r as R).status === "string"
-          ? String((r as R).status)
-          : g.status;
-      g.dosage = dosageText(r) || g.dosage;
-    } else if (!g.dosage) {
-      g.dosage = dosageText(r);
-    }
+    addToGroup(g, r, date);
   }
   return [...groups.values()]
     .map(({ latest: _latest, ...g }) => g)
-    .sort((a, b) => {
-      const active = (s: string) => (s === "active" ? 0 : 1);
-      return (
-        active(a.status) - active(b.status) ||
-        b.lastDate.localeCompare(a.lastDate)
-      );
-    });
+    .toSorted(
+      (a, b) =>
+        activeRank(a.status) - activeRank(b.status) ||
+        b.lastDate.localeCompare(a.lastDate),
+    );
 }
 
 /** "Metformin 500 MG (RxNorm 861007) — active; 1 tab BID; 2019-02-01→2024-05-03; 3 requests, 5 fills — MedicationRequest/a, …" */
@@ -445,7 +471,12 @@ export function formatPatient(p: FhirResource): string {
   const n = names.find((v) => v.use === "official") ?? names[0];
   const name =
     n?.text ?? [...(n?.given ?? []), n?.family].filter(Boolean).join(" ");
-  return [name, x.gender, x.birthDate ? `born ${x.birthDate}` : ""]
+  const gender = typeof x.gender === "string" ? x.gender : "";
+  const born =
+    typeof x.birthDate === "string" && x.birthDate !== ""
+      ? `born ${x.birthDate}`
+      : "";
+  return [name, gender, born]
     .filter(Boolean)
     .join(", ")
     .concat(` — ${ref(p)}`);
