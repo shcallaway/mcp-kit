@@ -19,7 +19,7 @@ import {
   observationValue,
   ref,
 } from "./format.js";
-import type { CachedResource } from "./store.js";
+import type { CachedResource } from "./resource-cache.js";
 import {
   ACTIVE_MED,
   cite,

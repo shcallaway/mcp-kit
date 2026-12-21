@@ -3,7 +3,7 @@ import type { FhirClient } from "./fhir.js";
 import { resourceDate } from "./format.js";
 import { SmartHttpError } from "./http.js";
 import { defaultLogger, type SmartLogger } from "./log.js";
-import type { ResourceCache } from "./store.js";
+import type { ResourceCache } from "./resource-cache.js";
 import type { FhirResource, Reference } from "./types.js";
 
 export interface SyncSearch {

@@ -61,26 +61,23 @@ export {
 export { defaultLogger, type SafeLogValue, type SmartLogger } from "./log.js";
 export {
   type CachedResource,
-  type ConnectionInfo,
-  type ConnectionStatus,
-  createPendingAuthStore,
   createResourceCache,
+  type ResourceCache,
+} from "./resource-cache.js";
+export {
+  createPendingAuthStore,
   createSyncRequests,
-  createTokenStore,
   listenForPendingAuth,
   listenForSyncRequests,
   listenOnChannel,
   migrateSmartFhir,
   PENDING_AUTH_CHANNEL,
   type PendingAuth,
-  type ResourceCache,
   type Sealer,
   type SmartTableNames,
   SYNC_REQUEST_CHANNEL,
   smartFhirSchemaSql,
   smartTableNames,
-  type TokenStore,
-  tokenAad,
 } from "./store.js";
 export {
   type SyncResult,
@@ -98,6 +95,13 @@ export {
   refreshTokens,
   type SmartClient,
 } from "./token.js";
+export {
+  type ConnectionInfo,
+  type ConnectionStatus,
+  createTokenStore,
+  type TokenStore,
+  tokenAad,
+} from "./token-store.js";
 export {
   assertReadOnlyCatalog,
   attentionReason,

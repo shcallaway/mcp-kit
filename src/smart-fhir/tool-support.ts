@@ -2,7 +2,8 @@
 // record tool catalog (tools.ts) and its alert helpers.
 import { fenceUntrusted } from "../security.js";
 import { fhirDate, resourceDate, SYSTEMS } from "./format.js";
-import type { CachedResource, ConnectionInfo, ResourceCache } from "./store.js";
+import type { CachedResource, ResourceCache } from "./resource-cache.js";
+import type { ConnectionInfo } from "./token-store.js";
 import type { CodeableConcept, FhirResource } from "./types.js";
 
 /** What a server hands the catalog. Nothing here may expose tokens. */
