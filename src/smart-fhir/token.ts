@@ -8,7 +8,10 @@ import {
 import type { SmartConfiguration, SmartTokenSet } from "./types.js";
 
 export type ClientAuthMethod =
-  "private_key_jwt" | "client_secret_basic" | "client_secret_post" | "none";
+  | "private_key_jwt"
+  | "client_secret_basic"
+  | "client_secret_post"
+  | "none";
 
 /**
  * How this app authenticates at the token endpoint. Give `key` for
@@ -64,6 +67,49 @@ interface RawTokenResponse {
   error?: string;
 }
 
+const toNumber = (v: number | string | undefined) =>
+  v === undefined || v === "" ? null : Number(v);
+
+/** Refresh-token expiry: the server's value, else null after a rotation, else the previous one. */
+function refreshExpiresAt(
+  raw: RawTokenResponse,
+  previous: SmartTokenSet | null | undefined,
+  now: number,
+): number | null {
+  const refreshIn = toNumber(raw.refresh_token_expires_in);
+  if (refreshIn !== null) return now + refreshIn * 1000;
+  if (raw.refresh_token) return null;
+  return previous?.refreshExpiresAt ?? null;
+}
+
+/** Fields a response may omit and the previous token set still answers for. */
+function carriedOver(
+  raw: RawTokenResponse,
+  previous: SmartTokenSet | null | undefined,
+): Pick<SmartTokenSet, "refreshToken" | "scope" | "patient" | "idToken"> {
+  return {
+    refreshToken: raw.refresh_token ?? previous?.refreshToken ?? null,
+    scope: raw.scope ?? previous?.scope ?? "",
+    patient: raw.patient ?? previous?.patient ?? null,
+    idToken: raw.id_token ?? previous?.idToken ?? null,
+  };
+}
+
+/** The `fhirUser` claim of the ID token, else the previous one. */
+function fhirUserOf(
+  raw: RawTokenResponse,
+  previous: SmartTokenSet | null | undefined,
+): string | null {
+  const claims = raw.id_token ? decodeJwtPayload(raw.id_token) : null;
+  return (
+    (typeof claims?.fhirUser === "string" ? claims.fhirUser : null) ??
+    previous?.fhirUser ??
+    null
+  );
+}
+
+const formEncode = (s: string) => encodeURIComponent(s);
+
 /**
  * Normalizes a token response. When a refresh response omits
  * `refresh_token` the previous one stays valid (non-rotating servers and
@@ -77,31 +123,15 @@ export function normalizeTokenResponse(
   if (!raw.access_token) {
     throw new SmartHttpError("Token response has no access_token", 502);
   }
-  const num = (v: number | string | undefined) =>
-    v === undefined || v === "" ? null : Number(v);
-  const expiresIn = num(raw.expires_in);
-  const refreshIn = num(raw.refresh_token_expires_in);
-  const rotated = Boolean(raw.refresh_token);
-  const claims = raw.id_token ? decodeJwtPayload(raw.id_token) : null;
+  const expiresIn = toNumber(raw.expires_in);
   return {
     accessToken: raw.access_token,
     tokenType: raw.token_type ?? "Bearer",
     expiresAt: expiresIn !== null ? now + expiresIn * 1000 : null,
-    refreshToken: raw.refresh_token ?? previous?.refreshToken ?? null,
-    refreshExpiresAt:
-      refreshIn !== null
-        ? now + refreshIn * 1000
-        : rotated
-          ? null
-          : (previous?.refreshExpiresAt ?? null),
-    scope: raw.scope ?? previous?.scope ?? "",
-    patient: raw.patient ?? previous?.patient ?? null,
+    ...carriedOver(raw, previous),
+    refreshExpiresAt: refreshExpiresAt(raw, previous, now),
     encounter: raw.encounter ?? null,
-    idToken: raw.id_token ?? previous?.idToken ?? null,
-    fhirUser:
-      (typeof claims?.fhirUser === "string" ? claims.fhirUser : null) ??
-      previous?.fhirUser ??
-      null,
+    fhirUser: fhirUserOf(raw, previous),
     issuedAt: now,
   };
 }
@@ -138,9 +168,8 @@ async function tokenRequest(
       break;
     }
     case "client_secret_basic": {
-      const enc = (s: string) => encodeURIComponent(s);
       headers.authorization = `Basic ${Buffer.from(
-        `${enc(client.clientId)}:${enc(client.clientSecret ?? "")}`,
+        `${formEncode(client.clientId)}:${formEncode(client.clientSecret ?? "")}`,
       ).toString("base64")}`;
       break;
     }

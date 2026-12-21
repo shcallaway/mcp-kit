@@ -25,6 +25,16 @@ export interface FhirClientOptions {
  * refresh on 401, retries with backoff, and Bundle `next` paging that
  * refuses to follow links off the server's origin (the token would leak).
  */
+const isRetryableStatus = (status: number) => status === 429 || status >= 500;
+
+/** Delay before retrying a 429/5xx: Retry-After (capped at 60s) or exponential backoff. */
+function retryDelayMs(res: Response, attempt: number): number {
+  const retryAfter = Number(res.headers.get("retry-after"));
+  return Number.isFinite(retryAfter) && retryAfter > 0
+    ? Math.min(retryAfter, 60) * 1000
+    : 500 * 2 ** attempt;
+}
+
 export class FhirClient {
   readonly baseUrl: string;
   private readonly origin: string;
@@ -76,19 +86,14 @@ export class FhirClient {
         );
       }
       if (res.ok) return res;
-      await res.body?.cancel().catch(() => {});
+      await res.body?.cancel().catch(() => undefined);
       if (res.status === 401 && !retried401) {
         retried401 = true;
         rejected = token;
         continue;
       }
-      if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
-        const retryAfter = Number(res.headers.get("retry-after"));
-        await sleep(
-          Number.isFinite(retryAfter) && retryAfter > 0
-            ? Math.min(retryAfter, 60) * 1000
-            : 500 * 2 ** attempt,
-        );
+      if (isRetryableStatus(res.status) && attempt < maxRetries) {
+        await sleep(retryDelayMs(res, attempt));
         continue;
       }
       throw new SmartHttpError(
@@ -160,7 +165,7 @@ export class FhirClient {
       "Binary",
     );
     const ct = res.headers.get("content-type") ?? "";
-    if (/json/.test(ct)) {
+    if (ct.includes("json")) {
       const json = (await res.json()) as FhirResource & {
         contentType?: string;
         data?: string;

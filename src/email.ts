@@ -60,7 +60,11 @@ export function createEmailSender(
   options: EmailSenderOptions,
 ): (message: EmailMessage) => Promise<EmailResult> {
   const send = options.fetch ?? fetch;
-  const log = options.log ?? ((line: string) => console.log(line));
+  const log =
+    options.log ??
+    ((line: string) => {
+      console.log(line);
+    });
   return async (message) => {
     if (options.transport === "console") {
       log(

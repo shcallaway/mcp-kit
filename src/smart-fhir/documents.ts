@@ -63,6 +63,11 @@ export function rtfToText(rtf: string): string {
   );
 }
 
+/** Lower-cased media type without parameters ("Text/HTML; charset=x" gives "text/html"). */
+function mediaType(contentType: string): string {
+  return contentType.toLowerCase().split(";", 1)[0]?.trim() ?? "";
+}
+
 /**
  * Bytes + content type → text, or null when unsupported (PDF, images).
  * No external parsers: the kit has no runtime dependencies.
@@ -71,7 +76,7 @@ export function attachmentToText(
   contentType: string,
   data: Buffer,
 ): string | null {
-  const ct = contentType.toLowerCase().split(";")[0]!.trim();
+  const ct = mediaType(contentType);
   const text = data.toString("utf8");
   if (ct === "text/plain" || ct === "text/markdown") return tidy(text);
   if (ct === "text/html" || ct === "application/xhtml+xml")
@@ -100,7 +105,7 @@ const PREFERRED = [
 ];
 
 function rank(a: Attachment): number {
-  const ct = (a.contentType ?? "").toLowerCase().split(";")[0]!.trim();
+  const ct = mediaType(a.contentType ?? "");
   const i = PREFERRED.indexOf(ct);
   if (i !== -1) return i;
   return ct.endsWith("xml") ? PREFERRED.length : 99;
@@ -122,7 +127,7 @@ export async function extractDocumentText(
           .map((c) => c.attachment)
           .filter(Boolean) as Attachment[])
       : ((resource.presentedForm as Attachment[] | undefined) ?? []);
-  const sorted = [...attachments].sort((a, b) => rank(a) - rank(b));
+  const sorted = attachments.toSorted((a, b) => rank(a) - rank(b));
   const maxBytes = options.maxBytes ?? 5_000_000;
   for (const att of sorted) {
     let contentType = att.contentType ?? "";

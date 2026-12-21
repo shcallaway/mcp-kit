@@ -5,11 +5,9 @@
 // one op that asks the worker to call the provider. No MCP SDK or zod
 // dependency: servers register `inputSchema` (JSON Schema) with their own
 // MCP server and call `runHealthRecordOperation`.
-import { fenceUntrusted } from "../security.js";
 import {
   codeLabel,
   codeText,
-  fhirDate,
   formatAllergy,
   formatCondition,
   formatImmunization,
@@ -20,246 +18,39 @@ import {
   groupMedications,
   observationValue,
   ref,
-  resourceDate,
-  SYSTEMS,
 } from "./format.js";
-import type { CachedResource, ConnectionInfo, ResourceCache } from "./store.js";
+import type { CachedResource } from "./resource-cache.js";
+import {
+  ACTIVE_MED,
+  cite,
+  clinicalStatus,
+  dateOf,
+  describeConnection,
+  emptyHint,
+  fence,
+  type HealthRecordOperation,
+  type HealthRecordToolContext,
+  int,
+  isLab,
+  isVital,
+  listType,
+  matchesCode,
+  P,
+  requiredStr,
+  schema,
+  scope,
+  str,
+  validateHealthRecordArgs,
+} from "./tool-support.js";
 import type { CodeableConcept, FhirResource } from "./types.js";
 
-/** What a server hands the catalog. Nothing here may expose tokens. */
-export interface HealthRecordToolContext {
-  cache: ResourceCache;
-  /** Token-free connection rows (TokenStore.list). */
-  listConnections(): Promise<ConnectionInfo[]>;
-  /**
-   * Ask the worker to sync now (e.g. NOTIFY). `connectionId` null = all
-   * active connections. Returns the connection ids queued.
-   */
-  requestSync(connectionId: string | null): Promise<string[]>;
-  /** Human name of this source, e.g. "Example Health". */
-  sourceName: string;
-  /** Where the owner (re)connects, e.g. https://mcp.example.com/connect. */
-  connectUrl: string;
-  /** Untrusted-content fence label (default "HEALTH_RECORD"). */
-  fenceLabel?: string;
-}
-
-type JsonSchema = {
-  type: "object";
-  properties: Record<string, Record<string, unknown>>;
-  required?: string[];
-  additionalProperties: false;
-};
-
-export interface HealthRecordOperation {
-  name: string;
-  title: string;
-  description: string;
-  /** Always true: the catalog refuses to load otherwise. */
-  readOnly: true;
-  inputSchema: JsonSchema;
-  run(ctx: HealthRecordToolContext, args: Args): Promise<string>;
-}
-
-type Args = Record<string, unknown>;
-
-// ---------------------------------------------------------------------------
-// argument helpers
-// ---------------------------------------------------------------------------
-
-const P = {
-  connection: {
-    type: "string",
-    description:
-      "Limit to one connection (its label or id, see connection_status). Default: every connection.",
-  },
-  since: {
-    type: "string",
-    description: "Only records on/after this date (YYYY-MM-DD).",
-  },
-  limit: (def: number, max: number) => ({
-    type: "integer",
-    minimum: 1,
-    maximum: max,
-    description: `Max results (default ${def}).`,
-  }),
-} as const;
-
-function schema(
-  properties: JsonSchema["properties"],
-  required: string[] = [],
-): JsonSchema {
-  return {
-    type: "object",
-    properties,
-    ...(required.length ? { required } : {}),
-    additionalProperties: false,
-  };
-}
-
-/** Validates args against an op's (flat) schema; throws a short message. */
-export function validateHealthRecordArgs(
-  op: HealthRecordOperation,
-  raw: unknown,
-): Args {
-  const args = (raw ?? {}) as Args;
-  if (typeof args !== "object" || Array.isArray(args)) {
-    throw new Error("arguments must be an object");
-  }
-  const props = op.inputSchema.properties;
-  for (const key of Object.keys(args)) {
-    if (!(key in props)) throw new Error(`unknown argument "${key}"`);
-  }
-  for (const key of op.inputSchema.required ?? []) {
-    if (args[key] === undefined || args[key] === "") {
-      throw new Error(`"${key}" is required`);
-    }
-  }
-  for (const [key, value] of Object.entries(args)) {
-    if (value === undefined || value === null) continue;
-    const p = props[key]!;
-    if (p.type === "string") {
-      if (typeof value !== "string") throw new Error(`"${key}" must be text`);
-      if (value.length > 500) throw new Error(`"${key}" is too long`);
-      if (Array.isArray(p.enum) && !p.enum.includes(value)) {
-        throw new Error(`"${key}" must be one of ${p.enum.join(", ")}`);
-      }
-      if (key === "since" && !/^\d{4}(-\d{2}(-\d{2})?)?$/.test(value)) {
-        throw new Error(`"since" must be YYYY, YYYY-MM or YYYY-MM-DD`);
-      }
-    } else if (p.type === "integer") {
-      if (!Number.isInteger(value))
-        throw new Error(`"${key}" must be an integer`);
-      const n = value as number;
-      if (typeof p.minimum === "number" && n < p.minimum)
-        throw new Error(`"${key}" must be >= ${p.minimum}`);
-      if (typeof p.maximum === "number" && n > p.maximum)
-        throw new Error(`"${key}" must be <= ${p.maximum}`);
-    }
-  }
-  return args;
-}
-
-const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-const int = (v: unknown, def: number) =>
-  typeof v === "number" && Number.isInteger(v) ? v : def;
-
-function sinceDate(v: unknown): string | null {
-  const s = str(v);
-  if (!s) return null;
-  return s.length === 4 ? `${s}-01-01` : s.length === 7 ? `${s}-01` : s;
-}
-
-// ---------------------------------------------------------------------------
-// connections + source labels
-// ---------------------------------------------------------------------------
-
-interface Scope {
-  /** Cache source filter (null = all). */
-  source: string | null;
-  labels: Map<string, string>;
-  connections: ConnectionInfo[];
-}
-
-function labelOf(c: ConnectionInfo): string {
-  return c.label ?? c.id;
-}
-
-async function scope(ctx: HealthRecordToolContext, args: Args): Promise<Scope> {
-  const connections = await ctx.listConnections();
-  const labels = new Map(connections.map((c) => [c.id, labelOf(c)]));
-  const want = str(args.connection);
-  if (!want) return { source: null, labels, connections };
-  const hit = connections.find(
-    (c) =>
-      c.id === want || (c.label ?? "").toLowerCase() === want.toLowerCase(),
-  );
-  if (!hit) {
-    throw new Error(
-      `No connection "${want}". Known: ${connections.map(labelOf).join(", ") || "none"}`,
-    );
-  }
-  return { source: hit.id, labels, connections };
-}
-
-function cite(s: Scope, r: CachedResource, line: string): string {
-  // Prefix the connection label only when several connections exist.
-  return s.labels.size > 1
-    ? `[${s.labels.get(r.source) ?? r.source}] ${line}`
-    : line;
-}
-
-function fence(ctx: HealthRecordToolContext, header: string, lines: string[]) {
-  const body = lines.length ? lines.join("\n") : "(none in the cache)";
-  return `${header}\n${fenceUntrusted(body, ctx.fenceLabel ?? "HEALTH_RECORD")}`;
-}
-
-function emptyHint(ctx: HealthRecordToolContext, s: Scope): string {
-  if (s.connections.length === 0) {
-    return `No ${ctx.sourceName} connection yet. The owner connects at ${ctx.connectUrl} (desktop or phone).`;
-  }
-  return "";
-}
-
-function categories(r: FhirResource): string[] {
-  const cats =
-    (r.category as CodeableConcept[] | CodeableConcept | undefined) ?? [];
-  const list = Array.isArray(cats) ? cats : [cats];
-  return list.flatMap((c) =>
-    (c.coding ?? []).map((x) => (x.code ?? "").toLowerCase()),
-  );
-}
-
-const isLab = (r: FhirResource) => categories(r).includes("laboratory");
-const isVital = (r: FhirResource) => categories(r).includes("vital-signs");
-
-function matchesCode(r: FhirResource, name?: string, loinc?: string): boolean {
-  const code = r.code as CodeableConcept | undefined;
-  if (loinc) {
-    const hit = (code?.coding ?? []).some(
-      (c) => c.code === loinc && (!c.system || c.system === SYSTEMS.loinc),
-    );
-    if (!hit) return false;
-  }
-  if (name) {
-    const hay = [code?.text, ...(code?.coding ?? []).map((c) => c.display)]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    if (!hay.includes(name.toLowerCase())) return false;
-  }
-  return true;
-}
-
-function clinicalStatus(r: FhirResource): string {
-  const cs = r.clinicalStatus as CodeableConcept | undefined;
-  return (cs?.coding?.[0]?.code ?? cs?.text ?? "").toLowerCase();
-}
-
-const ACTIVE_MED = new Set(["active", "on-hold", "intended", "draft"]);
-
-// ---------------------------------------------------------------------------
-// operations
-// ---------------------------------------------------------------------------
-
-async function listType(
-  ctx: HealthRecordToolContext,
-  args: Args,
-  types: string | string[],
-  limit = 2000,
-) {
-  const s = await scope(ctx, args);
-  const rows = await ctx.cache.list(types, {
-    source: s.source,
-    since: sinceDate(args.since),
-    limit,
-  });
-  return { s, rows };
-}
-
-function dateOf(r: FhirResource): string {
-  return fhirDate(resourceDate(r));
-}
+export {
+  attentionReason,
+  connectionAlerts,
+  type HealthRecordOperation,
+  type HealthRecordToolContext,
+  validateHealthRecordArgs,
+} from "./tool-support.js";
 
 const ops: HealthRecordOperation[] = [
   {
@@ -279,36 +70,7 @@ const ops: HealthRecordOperation[] = [
       for (const c of conns) {
         const counts = await ctx.cache.counts(c.id);
         const runs = await ctx.cache.lastRuns(c.id, 3);
-        const attention = attentionReason(c);
-        const org =
-          typeof c.metadata.orgName === "string"
-            ? ` — ${c.metadata.orgName}`
-            : "";
-        out.push(
-          [
-            `${labelOf(c)}${org} (id ${c.id}): ${c.status}${attention ? ` ⚠ ${attention}` : ""}`,
-            `  last sync: ${c.lastSyncAt?.toISOString() ?? "never"}; access token refreshed: ${c.lastRefreshedAt?.toISOString() ?? "never"}`,
-            `  persistent access ends: ${c.refreshExpiresAt?.toISOString() ?? "not reported (indefinite or unknown)"}`,
-            c.lastError ? `  last error: ${c.lastError}` : "",
-            `  cached: ${
-              Object.entries(counts)
-                .map(([k, v]) => `${k} ${v}`)
-                .join(", ") || "nothing yet"
-            }`,
-            ...runs.map(
-              (r) =>
-                `  run ${r.id} (${r.trigger}) ${r.status} ${r.started_at.toISOString()}${
-                  Object.keys(r.errors ?? {}).length
-                    ? ` errors: ${Object.entries(r.errors)
-                        .map(([k, v]) => `${k}=${v}`)
-                        .join(", ")}`
-                    : ""
-                }`,
-            ),
-          ]
-            .filter(Boolean)
-            .join("\n"),
-        );
+        out.push(describeConnection(c, counts, runs));
       }
       out.push(`Reconnect / add a login: ${ctx.connectUrl}`);
       return out.join("\n\n");
@@ -366,7 +128,7 @@ const ops: HealthRecordOperation[] = [
         ...activeConds.map((c) => cite(s, c, formatCondition(c.resource))),
       );
       const medGroups = groupMedications(meds.map((m) => m.resource)).filter(
-        (g) => ACTIVE_MED.has(g.status ?? ""),
+        (g) => ACTIVE_MED.has(g.status),
       );
       lines.push(
         "",
@@ -379,7 +141,7 @@ const ops: HealthRecordOperation[] = [
         ...allergies.map((a) => cite(s, a, formatAllergy(a.resource))),
       );
       const latestVitals = new Map<string, CachedResource>();
-      for (const o of obs.filter((o) => isVital(o.resource))) {
+      for (const o of obs.filter((x) => isVital(x.resource))) {
         const key =
           codeLabel(o.resource.code as CodeableConcept) ||
           codeText(o.resource.code as CodeableConcept);
@@ -463,7 +225,7 @@ const ops: HealthRecordOperation[] = [
       const all = str(args.status) === "all";
       const list = all
         ? groups
-        : groups.filter((g) => ACTIVE_MED.has(g.status ?? ""));
+        : groups.filter((g) => ACTIVE_MED.has(g.status));
       return fence(
         ctx,
         `${list.length} medication(s)${all ? "" : " (active)"}${emptyHint(ctx, s)}`,
@@ -579,7 +341,7 @@ const ops: HealthRecordOperation[] = [
       const { s, rows } = await listType(ctx, args, "Observation", 20000);
       const hits = rows
         .filter((r) => matchesCode(r.resource, name, loinc))
-        .reverse();
+        .toReversed();
       const series = hits.map((r) =>
         cite(
           s,
@@ -734,11 +496,14 @@ const ops: HealthRecordOperation[] = [
     ),
     async run(ctx, args) {
       const s = await scope(ctx, args);
-      const raw = str(args.id)!;
-      const [type, id] = raw.includes("/")
-        ? (raw.split("/", 2) as [string, string])
-        : [null, raw];
-      const types = type ? [type] : ["DocumentReference", "DiagnosticReport"];
+      const raw = requiredStr(args, "id");
+      const [first, second] = raw.split("/", 2);
+      const [type, id] =
+        second === undefined ? [null, raw] : [first ?? null, second];
+      const types =
+        type === null || type === ""
+          ? ["DocumentReference", "DiagnosticReport"]
+          : [type];
       let hit: CachedResource | null = null;
       for (const t of types) {
         hit = await ctx.cache.get(t, id, s.source);
@@ -789,9 +554,9 @@ const ops: HealthRecordOperation[] = [
         ?.split(",")
         .map((t) => t.trim())
         .filter((t) => /^[A-Za-z]+$/.test(t));
-      const rows = await ctx.cache.search(str(args.query)!, {
+      const rows = await ctx.cache.search(requiredStr(args, "query"), {
         source: s.source,
-        types: types?.length ? types : undefined,
+        ...(types !== undefined && types.length > 0 ? { types } : {}),
         limit: int(args.limit, 50),
       });
       return fence(
@@ -809,7 +574,7 @@ export function assertReadOnlyCatalog(
 ): void {
   const seen = new Set<string>();
   for (const op of list) {
-    if (op.readOnly !== true) {
+    if (!op.readOnly) {
       throw new Error(`Operation ${op.name} is not readOnly; refusing to load`);
     }
     if (seen.has(op.name)) throw new Error(`Duplicate operation ${op.name}`);
@@ -840,59 +605,7 @@ export async function runHealthRecordOperation(
   } catch (error) {
     return {
       ok: false,
-      text: `${name} failed: ${(error as Error).message?.slice(0, 300) ?? "error"}`,
+      text: `${name} failed: ${error instanceof Error ? error.message.slice(0, 300) : "error"}`,
     };
   }
-}
-
-// ---------------------------------------------------------------------------
-// alerts
-// ---------------------------------------------------------------------------
-
-/** Why a connection needs the owner (null = fine). No PHI. */
-export function attentionReason(
-  c: ConnectionInfo,
-  withinMs = 7 * 86_400_000,
-  now = Date.now(),
-): string | null {
-  if (c.status === "needs_reconnect")
-    return "needs reconnect (login expired or revoked)";
-  if (c.status === "error")
-    return `failing${c.lastError ? `: ${c.lastError}` : ""}`;
-  if (c.status === "pending") return "never finished connecting";
-  if (c.status === "revoked") return null;
-  if (c.refreshExpiresAt && c.refreshExpiresAt.getTime() < now + withinMs) {
-    const days = Math.max(
-      0,
-      Math.round((c.refreshExpiresAt.getTime() - now) / 86_400_000),
-    );
-    return `access ends ${c.refreshExpiresAt.toISOString().slice(0, 10)} (${days}d)`;
-  }
-  if (c.lastSyncAt && c.lastSyncAt.getTime() < now - 3 * 86_400_000) {
-    return `no successful sync since ${c.lastSyncAt.toISOString().slice(0, 10)}`;
-  }
-  return null;
-}
-
-/**
- * One line per connection needing attention, for an alert channel. Contains
- * labels, dates and the reconnect link only (no PHI).
- */
-export function connectionAlerts(
-  connections: ConnectionInfo[],
-  options: {
-    sourceName: string;
-    connectUrl: string;
-    withinMs?: number;
-    now?: number;
-  },
-): string[] {
-  return connections.flatMap((c) => {
-    const why = attentionReason(c, options.withinMs, options.now);
-    return why
-      ? [
-          `${options.sourceName} · ${labelOf(c)}: ${why}. Reconnect: ${options.connectUrl}`,
-        ]
-      : [];
-  });
 }

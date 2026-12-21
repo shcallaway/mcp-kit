@@ -6,6 +6,7 @@ import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { genericOAuth, magicLink } from "better-auth/plugins";
 import type { Pool } from "pg";
+
 import type { AuthConfig, SherwoodAuthConfig } from "./types.js";
 
 export type { AuthConfig, SherwoodAuthConfig } from "./types.js";
@@ -203,7 +204,9 @@ export function createPortalAuth(
     },
     session: { cookieCache: { enabled: false } },
     databaseHooks: {
-      user: { create: { before: async (user) => isAllowed(user.email) } },
+      user: {
+        create: { before: (user) => Promise.resolve(isAllowed(user.email)) },
+      },
       session: {
         create: {
           before: async (session) => {
@@ -232,7 +235,7 @@ export function createPortalAuth(
           ]
         : []),
     ],
-  }) as unknown as PortalAuth;
+  });
 }
 
 /** Creates/updates better-auth's own tables (additive only). */

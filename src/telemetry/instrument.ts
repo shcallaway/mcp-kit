@@ -7,11 +7,12 @@ import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { inspect } from "node:util";
+
 import {
   type Context,
   context,
+  type Meter,
   propagation,
-  ROOT_CONTEXT,
   type Span,
   SpanKind,
   SpanStatusCode,
@@ -22,6 +23,7 @@ import {
   logs,
   SeverityNumber,
 } from "@opentelemetry/api-logs";
+
 import {
   recordHttpServer,
   recordToolCall,
@@ -46,8 +48,21 @@ const SKIP_PATHS = new Set([
 ]);
 const PATCHED = Symbol.for("shcallaway.mcp-kit.telemetry.patched");
 
-// biome-ignore lint/suspicious/noExplicitAny: patched seams take arbitrary user functions
+// oxlint-disable-next-line typescript/no-explicit-any -- patched seams take arbitrary user functions
 type AnyFn = (...args: any[]) => any;
+
+/** Text for a log field or exception: strings as-is, objects inspected (never "[object Object]"). */
+function asText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+  ) {
+    return String(value);
+  }
+  return inspect(value, { depth: 3 });
+}
 
 function tracer() {
   return trace.getTracer(TRACER);
@@ -80,8 +95,8 @@ type Level = keyof typeof SEVERITY;
 
 function parseLine(args: unknown[]): {
   body: string;
-  level?: string;
-  event?: string;
+  level?: string | undefined;
+  event?: string | undefined;
   attributes: Record<string, unknown>;
 } {
   const body = args
@@ -96,9 +111,9 @@ function parseLine(args: unknown[]): {
       unknown
     >;
     return {
-      body: String(message ?? msg ?? event ?? body),
+      body: asText(message ?? msg ?? event ?? body),
       level: typeof level === "string" ? level : undefined,
-      event: event === undefined ? undefined : String(event),
+      event: event === undefined ? undefined : asText(event),
       attributes: rest,
     };
   } catch {
@@ -205,7 +220,7 @@ function beginServerCall(
     end(status, error) {
       span.setAttribute("http.response.status_code", status);
       if (error) {
-        span.recordException(error instanceof Error ? error : String(error));
+        span.recordException(error instanceof Error ? error : asText(error));
         span.setStatus({ code: SpanStatusCode.ERROR });
       } else if (status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
       span.end();
@@ -219,7 +234,9 @@ export function wrapFetchHandler<F extends AnyFn>(handler: F): F {
     let call: ServerCall | undefined;
     try {
       call = beginServerCall(req.method, req.url, req.headers);
-    } catch {}
+    } catch {
+      // telemetry must never break the request
+    }
     if (!call) return handler.call(this, req, ...rest);
     const active = call;
     try {
@@ -253,8 +270,12 @@ export function patchBunServe(): void {
   const bun = (globalThis as { Bun?: { serve: AnyFn } }).Bun;
   if (!bun?.serve || !once(bun, "serve")) return;
   const original = bun.serve.bind(bun);
-  bun.serve = (options: Record<string, unknown>) => {
-    if (options && typeof options === "object") {
+  bun.serve = (options: Record<string, unknown> | null | undefined) => {
+    if (
+      options !== null &&
+      options !== undefined &&
+      typeof options === "object"
+    ) {
       const next: Record<string, unknown> = { ...options };
       if (typeof options.fetch === "function")
         next.fetch = wrapFetchHandler(options.fetch as AnyFn);
@@ -268,6 +289,7 @@ export function patchBunServe(): void {
 export function patchNodeHttpServer(): void {
   const proto = http.Server.prototype;
   if (!once(proto, "emit")) return;
+  // oxlint-disable-next-line typescript/unbound-method -- only ever invoked as original.call(this, ...), never detached
   const original = proto.emit;
   proto.emit = function (
     this: http.Server,
@@ -283,7 +305,9 @@ export function patchNodeHttpServer(): void {
         if (typeof value === "string") headers.set(key, value);
       }
       call = beginServerCall(req.method ?? "GET", req.url ?? "/", headers);
-    } catch {}
+    } catch {
+      // telemetry must never break the request
+    }
     if (!call) return original.call(this, event, ...args);
     const active = call;
     let ended = false;
@@ -292,8 +316,12 @@ export function patchNodeHttpServer(): void {
       ended = true;
       active.end(aborted && !res.writableFinished ? 499 : res.statusCode);
     };
-    res.once("finish", () => finish(false));
-    res.once("close", () => finish(true));
+    res.once("finish", () => {
+      finish(false);
+    });
+    res.once("close", () => {
+      finish(true);
+    });
     return context.with(active.ctx, () => original.call(this, event, ...args));
   } as typeof proto.emit;
 }
@@ -313,27 +341,35 @@ function propagates(host: string): boolean {
   );
 }
 
+/** Host and upper-case method of a fetch call, or undefined when the URL does not parse. */
+function fetchTarget(
+  input: string | URL | Request,
+  init: RequestInit | undefined,
+): { host: string; method: string } | undefined {
+  try {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    return { host: url.hostname, method };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Outbound fetch: vendor latency/error metrics, a client span, and traceparent only to configured hosts. */
 export function patchFetch(ignoredHosts: string[]): void {
   const original = globalThis.fetch;
   if (typeof original !== "function" || !once(globalThis, "fetch")) return;
   const wrapped = async function (
     this: unknown,
-    input: RequestInfo | URL,
+    input: string | URL | Request,
     init?: RequestInit,
   ) {
-    let host: string;
-    let method: string;
-    try {
-      const url = new URL(input instanceof Request ? input.url : String(input));
-      host = url.hostname;
-      method = (
-        init?.method ?? (input instanceof Request ? input.method : "GET")
-      ).toUpperCase();
-    } catch {
+    const target = fetchTarget(input, init);
+    if (target === undefined || ignoredHosts.includes(target.host))
       return original.call(this, input, init);
-    }
-    if (ignoredHosts.includes(host)) return original.call(this, input, init);
+    const { host, method } = target;
     const start = performance.now();
     const span = tracer().startSpan(`${method} ${host}`, {
       kind: SpanKind.CLIENT,
@@ -347,8 +383,9 @@ export function patchFetch(ignoredHosts: string[]): void {
         init?.headers ?? (input instanceof Request ? input.headers : undefined),
       );
       propagation.inject(ctx, headers, {
-        set: (carrier: Headers, key: string, value: string) =>
-          carrier.set(key, value),
+        set: (carrier: Headers, key: string, value: string) => {
+          carrier.set(key, value);
+        },
       });
       if (init || !(input instanceof Request)) nextInit = { ...init, headers };
       else nextInput = new Request(input, { headers });
@@ -362,7 +399,7 @@ export function patchFetch(ignoredHosts: string[]): void {
       recordVendorCall(host, method, res.status, seconds(start));
       return res;
     } catch (error) {
-      span.recordException(error instanceof Error ? error : String(error));
+      span.recordException(error instanceof Error ? error : asText(error));
       span.setStatus({ code: SpanStatusCode.ERROR });
       recordVendorCall(host, method, undefined, seconds(start));
       throw error;
@@ -370,7 +407,7 @@ export function patchFetch(ignoredHosts: string[]): void {
       span.end();
     }
   };
-  globalThis.fetch = Object.assign(wrapped, original) as typeof fetch;
+  globalThis.fetch = Object.assign(wrapped, original);
 }
 
 function hostFromArgs(args: unknown[]): string | undefined {
@@ -407,7 +444,7 @@ export function patchNodeHttpClient(ignoredHosts: string[]): void {
           done = true;
           recordVendorCall(
             host,
-            req.method ?? "GET",
+            req.method,
             res.statusCode ?? 0,
             seconds(start),
           );
@@ -415,12 +452,7 @@ export function patchNodeHttpClient(ignoredHosts: string[]): void {
         req.once("error", () => {
           if (done) return;
           done = true;
-          recordVendorCall(
-            host,
-            req.method ?? "GET",
-            undefined,
-            seconds(start),
-          );
+          recordVendorCall(host, req.method, undefined, seconds(start));
         });
         return req;
       };
@@ -475,7 +507,7 @@ function wrapToolHandler(handler: AnyFn): AnyFn {
       return result;
     } catch (error) {
       outcome = "exception";
-      span.recordException(error instanceof Error ? error : String(error));
+      span.recordException(error instanceof Error ? error : asText(error));
       span.setStatus({ code: SpanStatusCode.ERROR });
       throw error;
     } finally {
@@ -522,9 +554,7 @@ export async function patchMcpSdk(): Promise<string[]> {
 // ---------------------------------------------------------------- runtime
 
 /** process.* and event-loop gauges, observed once per metric export. */
-export function registerRuntimeMetrics(
-  meter: import("@opentelemetry/api").Meter,
-): () => void {
+export function registerRuntimeMetrics(meter: Meter): () => void {
   let lagMax = 0;
   let expected = performance.now() + 250;
   const timer = setInterval(() => {
@@ -532,25 +562,31 @@ export function registerRuntimeMetrics(
     lagMax = Math.max(lagMax, now - expected);
     expected = now + 250;
   }, 250);
-  timer.unref?.();
+  timer.unref();
   meter
     .createObservableGauge("process.memory.usage", {
       unit: "By",
       description: "Resident set size",
     })
-    .addCallback((r) => r.observe(process.memoryUsage().rss));
+    .addCallback((r) => {
+      r.observe(process.memoryUsage().rss);
+    });
   meter
     .createObservableGauge("process.runtime.heap.used", {
       unit: "By",
       description: "JS heap in use",
     })
-    .addCallback((r) => r.observe(process.memoryUsage().heapUsed));
+    .addCallback((r) => {
+      r.observe(process.memoryUsage().heapUsed);
+    });
   meter
     .createObservableGauge("process.uptime", {
       unit: "s",
       description: "Process uptime",
     })
-    .addCallback((r) => r.observe(process.uptime()));
+    .addCallback((r) => {
+      r.observe(process.uptime());
+    });
   meter
     .createObservableCounter("process.cpu.time", {
       unit: "s",
@@ -570,7 +606,7 @@ export function registerRuntimeMetrics(
       r.observe(lagMax / 1000);
       lagMax = 0;
     });
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+  };
 }
-
-export { ROOT_CONTEXT };

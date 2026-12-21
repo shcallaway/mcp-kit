@@ -17,7 +17,7 @@ export async function discoverSmartConfiguration(
   const wellKnown = `${base}/.well-known/smart-configuration`;
   const res = await doFetch(wellKnown, {
     headers: { accept: "application/json" },
-    signal: options.signal,
+    signal: options.signal ?? null,
   });
   if (res.ok) {
     const config = (await res.json()) as SmartConfiguration;
@@ -25,7 +25,7 @@ export async function discoverSmartConfiguration(
   }
   const meta = await doFetch(`${base}/metadata`, {
     headers: { accept: "application/fhir+json" },
-    signal: options.signal,
+    signal: options.signal ?? null,
   });
   if (!meta.ok) {
     throw new SmartHttpError(
@@ -50,6 +50,7 @@ export async function discoverSmartConfiguration(
     ext?.extension?.find((e) => e.url === name)?.valueUri;
   const authorize = uri("authorize");
   const token = uri("token");
+  const revoke = uri("revoke");
   if (!authorize || !token) {
     throw new SmartHttpError(
       `No SMART endpoints advertised by ${safePath(base)}`,
@@ -59,7 +60,7 @@ export async function discoverSmartConfiguration(
   return {
     authorization_endpoint: authorize,
     token_endpoint: token,
-    revocation_endpoint: uri("revoke"),
+    ...(revoke === undefined ? {} : { revocation_endpoint: revoke }),
     capabilities: [],
   };
 }

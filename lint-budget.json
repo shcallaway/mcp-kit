@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "suppressions": {
+    "oxlint:import/no-named-as-default-member": 1,
+    "oxlint:typescript/no-explicit-any": 1,
+    "oxlint:typescript/unbound-method": 1
+  },
+  "typedTierC": {
+    "no-unsafe-argument": 6,
+    "no-unsafe-assignment": 6,
+    "no-unsafe-call": 8,
+    "no-unsafe-member-access": 24,
+    "no-unsafe-return": 12,
+    "strict-boolean-expressions": 90,
+    "no-unsafe-type-assertion": 89
+  }
+}

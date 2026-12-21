@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+
 import { sha256Hex } from "./security.js";
 
 export interface GeneratedPat {

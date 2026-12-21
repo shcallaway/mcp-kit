@@ -16,8 +16,8 @@ export const parseList = (value?: string): string[] =>
 
 /** True when `email` is on the allowlist (or the list contains "*"). */
 export function isAllowedEmail(allowed: string[], email: string): boolean {
-  const normalized = allowed.map((entry) => entry.toLowerCase());
-  return normalized.includes("*") || normalized.includes(email.toLowerCase());
+  const normalized = new Set(allowed.map((entry) => entry.toLowerCase()));
+  return normalized.has("*") || normalized.has(email.toLowerCase());
 }
 
 export interface PortalAuthConfigOptions {
@@ -46,15 +46,16 @@ export function portalAuthConfigFromEnv(
       ...parseList(env.ALLOWED_EMAILS),
       options.ownerEmail.toLowerCase(),
     ],
-    google:
-      isConfigured(env.GOOGLE_CLIENT_ID) &&
-      isConfigured(env.GOOGLE_CLIENT_SECRET)
-        ? {
-            clientId: env.GOOGLE_CLIENT_ID,
-            clientSecret: env.GOOGLE_CLIENT_SECRET,
-          }
-        : undefined,
   };
+  if (
+    isConfigured(env.GOOGLE_CLIENT_ID) &&
+    isConfigured(env.GOOGLE_CLIENT_SECRET)
+  ) {
+    config.google = {
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+    };
+  }
   const sherwood = sherwoodAuthConfigFromEnv(env);
   if (sherwood) config.sherwood = sherwood;
   if (isConfigured(env.RESEND_API_KEY) && env.AUTH_EMAIL_FROM) {

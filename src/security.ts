@@ -11,15 +11,13 @@ export function secretsEqual(provided: string, expected: string): boolean {
 export const sha256Hex = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
 
-export { FixedWindowRateLimiter } from "./rate-limit.js";
-
 /** First X-Forwarded-For hop, then X-Real-IP, else "unknown". */
 export function clientIp(headers: Headers): string {
-  return (
-    headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    headers.get("x-real-ip") ||
-    "unknown"
-  );
+  const forwarded = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded !== undefined && forwarded !== "") return forwarded;
+  const real = headers.get("x-real-ip");
+  if (real !== null && real !== "") return real;
+  return "unknown";
 }
 
 /**

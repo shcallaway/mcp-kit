@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+
 import { trimSlash } from "./http.js";
 import type { SmartConfiguration } from "./types.js";
 
@@ -39,9 +40,8 @@ export function createState(): string {
  */
 export function assertReadOnlyScopes(scope: string): void {
   for (const s of scope.split(/\s+/).filter(Boolean)) {
-    const m = /^(patient|user|system)\/[^.]+\.(.+)$/.exec(s);
-    if (!m) continue;
-    const perm = m[2]!;
+    const perm = /^(patient|user|system)\/[^.]+\.(.+)$/.exec(s)?.[2];
+    if (perm === undefined) continue;
     const ok = perm === "read" || /^[rs]+(\?.*)?$/.test(perm);
     if (!ok) throw new Error(`Refusing non-read-only scope: ${s}`);
   }

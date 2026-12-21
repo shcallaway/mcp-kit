@@ -6,9 +6,13 @@ import {
   type KeyObject,
   randomUUID,
   sign,
+  type webcrypto,
 } from "node:crypto";
+
 import { base64url } from "./launch.js";
 import type { SmartConfiguration } from "./types.js";
+
+type JsonWebKey = webcrypto.JsonWebKey;
 
 export type JwsAlg = "RS384" | "RS256" | "ES384" | "ES256";
 
@@ -90,7 +94,11 @@ export function loadClientKeysFromEnv(
 ): { current: ClientKey; all: ClientKey[] } {
   const material = env[name];
   if (!material) throw new Error(`${name} is not set`);
-  const current = parseClientKey(material, env[`${name}_KID`] || undefined);
+  const kidOverride = env[`${name}_KID`];
+  const current = parseClientKey(
+    material,
+    kidOverride === "" ? undefined : kidOverride,
+  );
   const all = [current];
   const previous = env[`${name}_PREVIOUS`];
   if (previous) all.push(parseClientKey(previous));
@@ -104,9 +112,7 @@ export function generateClientKey(): {
   key: ClientKey;
 } {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 3072 });
-  const privateKeyPem = privateKey
-    .export({ format: "pem", type: "pkcs8" })
-    .toString();
+  const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs8" });
   return {
     privateKeyPem,
     privateKeyBase64: Buffer.from(privateKeyPem).toString("base64"),
@@ -125,7 +131,13 @@ export function publicJwks(keys: ClientKey[]): { keys: JsonWebKey[] } {
       for (const priv of ["d", "p", "q", "dp", "dq", "qi", "oth", "k"]) {
         if (priv in jwk) throw new Error("Refusing to publish a private JWK");
       }
-      return { ...jwk, kid: key.kid, use: "sig", alg: key.algs[0] };
+      const [alg] = key.algs;
+      return {
+        ...jwk,
+        kid: key.kid,
+        use: "sig",
+        ...(alg === undefined ? {} : { alg }),
+      };
     }),
   };
 }
@@ -155,7 +167,10 @@ export function chooseAlg(key: ClientKey, config?: SmartConfiguration): JwsAlg {
     }
     return alg;
   }
-  return key.algs[0]!;
+  const [first] = key.algs;
+  if (first === undefined)
+    throw new Error("Client key has no signing algorithm");
+  return first;
 }
 
 /** Compact JWS (RSxxx or ESxxx); ECDSA signatures in IEEE P1363 form per RFC 7518. */

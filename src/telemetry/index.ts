@@ -19,6 +19,7 @@ import {
   propagation,
   trace,
 } from "@opentelemetry/api";
+
 import {
   type LogMode,
   mirrorConsole,
@@ -62,14 +63,18 @@ export interface TelemetryOptions {
 
 /** Structured logger: one JSON line on console (mirrored to OTLP when enabled). */
 export const logger = {
-  debug: (event: string, fields?: Record<string, unknown>) =>
-    emit("debug", event, fields),
-  info: (event: string, fields?: Record<string, unknown>) =>
-    emit("info", event, fields),
-  warn: (event: string, fields?: Record<string, unknown>) =>
-    emit("warn", event, fields),
-  error: (event: string, fields?: Record<string, unknown>) =>
-    emit("error", event, fields),
+  debug: (event: string, fields?: Record<string, unknown>) => {
+    emit("debug", event, fields);
+  },
+  info: (event: string, fields?: Record<string, unknown>) => {
+    emit("info", event, fields);
+  },
+  warn: (event: string, fields?: Record<string, unknown>) => {
+    emit("warn", event, fields);
+  },
+  error: (event: string, fields?: Record<string, unknown>) => {
+    emit("error", event, fields);
+  },
 };
 
 function emit(
@@ -109,7 +114,12 @@ async function start(options: TelemetryOptions): Promise<Shutdown | undefined> {
     diag.setLogger(new DiagConsoleLogger(), DiagLogLevel.DEBUG);
 
   const [
-    { resourceFromAttributes, detectResources, envDetector },
+    {
+      resourceFromAttributes,
+      detectResources,
+      resourceAttributesEnvDetector,
+      serviceNameEnvDetector,
+    },
     core,
     ctxHooks,
   ] = await Promise.all([
@@ -119,7 +129,11 @@ async function start(options: TelemetryOptions): Promise<Shutdown | undefined> {
   ]);
   const resource = resourceFromAttributes(
     resourceAttributes(process.env, options.serviceName),
-  ).merge(detectResources({ detectors: [envDetector] }));
+  ).merge(
+    detectResources({
+      detectors: [resourceAttributesEnvDetector, serviceNameEnvDetector],
+    }),
+  );
   const closers: Shutdown[] = [];
 
   context.setGlobalContextManager(
@@ -190,8 +204,9 @@ async function start(options: TelemetryOptions): Promise<Shutdown | undefined> {
       ],
     });
     logs.setGlobalLoggerProvider(provider);
+    const serviceName = resource.attributes["service.name"];
     mirrorConsole(
-      String(resource.attributes["service.name"] ?? "app"),
+      typeof serviceName === "string" ? serviceName : "app",
       logMode,
     );
     closers.push(() => provider.shutdown());
