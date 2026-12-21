@@ -337,6 +337,22 @@ function propagates(host: string): boolean {
   );
 }
 
+/** Host and upper-case method of a fetch call, or undefined when the URL does not parse. */
+function fetchTarget(
+  input: string | URL | Request,
+  init: RequestInit | undefined,
+): { host: string; method: string } | undefined {
+  try {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+    return { host: url.hostname, method };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Outbound fetch: vendor latency/error metrics, a client span, and traceparent only to configured hosts. */
 export function patchFetch(ignoredHosts: string[]): void {
   const original = globalThis.fetch;
@@ -346,18 +362,10 @@ export function patchFetch(ignoredHosts: string[]): void {
     input: string | URL | Request,
     init?: RequestInit,
   ) {
-    let host: string;
-    let method: string;
-    try {
-      const url = new URL(input instanceof Request ? input.url : String(input));
-      host = url.hostname;
-      method = (
-        init?.method ?? (input instanceof Request ? input.method : "GET")
-      ).toUpperCase();
-    } catch {
+    const target = fetchTarget(input, init);
+    if (target === undefined || ignoredHosts.includes(target.host))
       return original.call(this, input, init);
-    }
-    if (ignoredHosts.includes(host)) return original.call(this, input, init);
+    const { host, method } = target;
     const start = performance.now();
     const span = tracer().startSpan(`${method} ${host}`, {
       kind: SpanKind.CLIENT,

@@ -70,11 +70,25 @@ function serviceName(env: Env, fallbackName: string | undefined): string {
  * service.name = Railway project name, or `<project>-<service>` when the
  * service is not the project's main one (`api`, or named like the project).
  */
+/** railway.* attributes for whichever Railway ids are set. */
+function railwayIds(env: Env): Record<string, string> {
+  const ids: Record<string, string> = {};
+  const names: [string, string | undefined][] = [
+    ["railway.deployment.id", env.RAILWAY_DEPLOYMENT_ID],
+    ["railway.project.id", env.RAILWAY_PROJECT_ID],
+    ["railway.service.id", env.RAILWAY_SERVICE_ID],
+    ["railway.service.name", env.RAILWAY_SERVICE_NAME],
+  ];
+  for (const [key, value] of names) {
+    if (value !== undefined && value !== "") ids[key] = value;
+  }
+  return ids;
+}
+
 export function resourceAttributes(
   env: Env = process.env,
   fallbackName?: string,
 ): Record<string, string | number> {
-  const service = env.RAILWAY_SERVICE_NAME;
   const name = serviceName(env, fallbackName);
   const environment =
     env.RAILWAY_ENVIRONMENT_NAME ?? env.NODE_ENV ?? "development";
@@ -92,12 +106,6 @@ export function resourceAttributes(
   if (sha) attrs["service.version"] = sha;
   const instance = env.RAILWAY_REPLICA_ID ?? env.RAILWAY_DEPLOYMENT_ID;
   if (instance) attrs["service.instance.id"] = instance;
-  if (env.RAILWAY_DEPLOYMENT_ID)
-    attrs["railway.deployment.id"] = env.RAILWAY_DEPLOYMENT_ID;
-  if (env.RAILWAY_PROJECT_ID)
-    attrs["railway.project.id"] = env.RAILWAY_PROJECT_ID;
-  if (env.RAILWAY_SERVICE_ID)
-    attrs["railway.service.id"] = env.RAILWAY_SERVICE_ID;
-  if (service) attrs["railway.service.name"] = service;
+  Object.assign(attrs, railwayIds(env));
   return attrs;
 }

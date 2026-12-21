@@ -46,15 +46,16 @@ export function portalAuthConfigFromEnv(
       ...parseList(env.ALLOWED_EMAILS),
       options.ownerEmail.toLowerCase(),
     ],
-    google:
-      isConfigured(env.GOOGLE_CLIENT_ID) &&
-      isConfigured(env.GOOGLE_CLIENT_SECRET)
-        ? {
-            clientId: env.GOOGLE_CLIENT_ID,
-            clientSecret: env.GOOGLE_CLIENT_SECRET,
-          }
-        : undefined,
   };
+  if (
+    isConfigured(env.GOOGLE_CLIENT_ID) &&
+    isConfigured(env.GOOGLE_CLIENT_SECRET)
+  ) {
+    config.google = {
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+    };
+  }
   const sherwood = sherwoodAuthConfigFromEnv(env);
   if (sherwood) config.sherwood = sherwood;
   if (isConfigured(env.RESEND_API_KEY) && env.AUTH_EMAIL_FROM) {
