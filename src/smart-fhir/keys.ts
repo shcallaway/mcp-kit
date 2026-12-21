@@ -7,6 +7,7 @@ import {
   randomUUID,
   sign,
 } from "node:crypto";
+
 import { base64url } from "./launch.js";
 import type { SmartConfiguration } from "./types.js";
 

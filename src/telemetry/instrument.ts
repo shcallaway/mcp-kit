@@ -7,6 +7,7 @@ import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { inspect } from "node:util";
+
 import {
   type Context,
   context,
@@ -22,6 +23,7 @@ import {
   logs,
   SeverityNumber,
 } from "@opentelemetry/api-logs";
+
 import {
   recordHttpServer,
   recordToolCall,

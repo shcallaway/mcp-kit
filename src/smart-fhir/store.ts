@@ -3,6 +3,7 @@
 // no-ingress worker), fhir_resources (jsonb cache), sync_runs.
 // pg is an optional peer dependency; only its types are imported here.
 import type pg from "pg";
+
 import type { createSealer } from "../crypto.js";
 import { SmartHttpError } from "./http.js";
 import { defaultLogger, type SmartLogger } from "./log.js";
@@ -371,7 +372,11 @@ export function listenForSyncRequests(
 // ---------------------------------------------------------------------------
 
 export type ConnectionStatus =
-  "pending" | "active" | "needs_reconnect" | "error" | "revoked";
+  | "pending"
+  | "active"
+  | "needs_reconnect"
+  | "error"
+  | "revoked";
 
 /** Token-free view of a connection (safe to return from a status tool). */
 export interface ConnectionInfo {

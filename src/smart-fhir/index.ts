@@ -1,10 +1,7 @@
 // SMART on FHIR (patient standalone launch) client kit. Import from
 // "@shcallaway/mcp-kit/smart-fhir". Opt-in: the root entry never loads it.
 // Postgres helpers need the optional `pg` peer dependency at runtime.
-export {
-  discoverSmartConfiguration,
-  hasCapabilities,
-} from "./discovery.js";
+export { discoverSmartConfiguration, hasCapabilities } from "./discovery.js";
 export {
   attachmentToText,
   extractDocumentText,

@@ -54,12 +54,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "build": "shcallaway-lint check && rm -rf dist && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check --diagnostic-level=warn --error-on-warnings",
-    "lint:fix": "biome check --write",
+    "lint": "shcallaway-lint check",
     "prepack": "npm run build",
-    "build:standalone": "sh scripts/build-standalone.sh"
+    "build:standalone": "sh scripts/build-standalone.sh",
+    "check": "shcallaway-lint check"
   },
   "peerDependencies": {
     "better-auth": ">=1.6.0 <2",
@@ -74,13 +74,13 @@
     }
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.15",
+    "@shcallaway/lint": "https://github.com/shcallaway/lint/releases/download/v0.1.6/shcallaway-lint-0.1.6.tgz",
     "@types/node": "^26.6.5",
     "@types/pg": "^8.15.0",
     "better-auth": "^1.7.10",
     "esbuild": "^0.28.2",
     "pg": "^8.16.0",
-    "typescript": "^7.0.2"
+    "typescript": "7.1.2"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",

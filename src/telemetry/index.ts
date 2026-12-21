@@ -19,6 +19,7 @@ import {
   propagation,
   trace,
 } from "@opentelemetry/api";
+
 import {
   type LogMode,
   mirrorConsole,

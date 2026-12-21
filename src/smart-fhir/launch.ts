@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+
 import { trimSlash } from "./http.js";
 import type { SmartConfiguration } from "./types.js";
 

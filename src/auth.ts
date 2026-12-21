@@ -6,6 +6,7 @@ import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { genericOAuth, magicLink } from "better-auth/plugins";
 import type { Pool } from "pg";
+
 import type { AuthConfig, SherwoodAuthConfig } from "./types.js";
 
 export type { AuthConfig, SherwoodAuthConfig } from "./types.js";

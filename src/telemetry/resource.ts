@@ -7,9 +7,9 @@ export function isTelemetryEnabled(env: Env = process.env): boolean {
   if (env.OTEL_SDK_DISABLED === "true") return false;
   return Boolean(
     env.OTEL_EXPORTER_OTLP_ENDPOINT ||
-      env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT ||
-      env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ||
-      env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+    env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT ||
+    env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ||
+    env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
   );
 }
 
@@ -21,7 +21,7 @@ export function signalEnabled(
   if (env[`OTEL_${signal.toUpperCase()}_EXPORTER`] === "none") return false;
   return Boolean(
     env.OTEL_EXPORTER_OTLP_ENDPOINT ||
-      env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`],
+    env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`],
   );
 }
 
