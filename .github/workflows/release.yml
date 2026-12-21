@@ -81,7 +81,9 @@ jobs:
       - name: Pack the release artifact
         id: pack
         run: |
-          asset=$(npm pack --json | jq -er '.[0].filename')
+          # Build first (stdout to stderr) so lifecycle output cannot corrupt the --json result.
+          npm run build >&2
+          asset=$(npm pack --ignore-scripts --json | jq -er '.[0].filename')
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
       - name: Publish the same tarball to GitHub Packages
         run: npm publish "./$ASSET"
