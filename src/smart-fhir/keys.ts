@@ -17,7 +17,7 @@ import type { SmartConfiguration } from "./types.js";
 
 type JsonWebKey = webcrypto.JsonWebKey;
 
-const jwkString = z.string().optional();
+const jwkString = z.string().exactOptional();
 const jwkSchema = z.looseObject({
   kid: jwkString,
   kty: jwkString,
