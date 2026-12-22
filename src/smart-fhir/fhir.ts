@@ -1,7 +1,7 @@
-import { type FetchLike, SmartHttpError, sleep, trimSlash } from "./http.js";
 import { z } from "zod";
 
 import { hasText } from "../text.js";
+import { type FetchLike, SmartHttpError, sleep, trimSlash } from "./http.js";
 import { bundleSchema, fhirResourceSchema } from "./schemas.js";
 import type { FhirResource } from "./types.js";
 

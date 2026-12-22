@@ -77,7 +77,8 @@ export function createEmailSender(
       );
       return { ok: true };
     }
-    if (!hasText(options.apiKey)) return { ok: false, error: "RESEND_API_KEY not set" };
+    if (!hasText(options.apiKey))
+      return { ok: false, error: "RESEND_API_KEY not set" };
     return postResend(send, options.apiKey, {
       from: options.from,
       to: message.to,

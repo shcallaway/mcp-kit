@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Lint zero: no inline lint suppressions and no tier C baselines. Rows and API
+  payloads in `smart-fhir`, `auth` and `email` are parsed with zod at the boundary,
+  so `zod` is now a runtime dependency (the standalone telemetry build does not use it).
+- `smart-fhir`: `FhirClient.read` no longer takes a type parameter and returns `FhirResource`;
+  a body that is not a FHIR resource (or a search page that is not a Bundle) throws `SmartHttpError`.
+- `pg` peer range is `>=8.15` (first release with ESM named exports), so `/db` imports `Pool` by name.
+- `tailnet-redirect/server.ts` is type-checked with Bun types.
+
 ## 0.12.0
 
 - One release method: a `v<version>` tag runs the shared `package-release.yml` from

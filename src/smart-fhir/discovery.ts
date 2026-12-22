@@ -1,7 +1,7 @@
-import { type FetchLike, SmartHttpError, safePath, trimSlash } from "./http.js";
 import { z } from "zod";
 
 import { hasText } from "../text.js";
+import { type FetchLike, SmartHttpError, safePath, trimSlash } from "./http.js";
 import { smartConfigurationSchema } from "./schemas.js";
 import type { SmartConfiguration } from "./types.js";
 

@@ -4,8 +4,12 @@ import { fenceUntrusted } from "../security.js";
 import { hasText } from "../text.js";
 import { fhirDate, resourceDate, SYSTEMS } from "./format.js";
 import type { CachedResource, ResourceCache } from "./resource-cache.js";
+import {
+  codeableConceptList,
+  codeableConceptSchema,
+  field,
+} from "./schemas.js";
 import type { ConnectionInfo } from "./token-store.js";
-import { codeableConceptList, codeableConceptSchema, field } from "./schemas.js";
 import type { FhirResource } from "./types.js";
 
 /** What a server hands the catalog. Nothing here may expose tokens. */
@@ -216,7 +220,11 @@ export function emptyHint(ctx: HealthRecordToolContext, s: Scope): string {
 function categories(r: FhirResource): string[] {
   const cats =
     field(r, "category", codeableConceptList) ??
-    field(r, "category", codeableConceptSchema.transform((c) => [c])) ??
+    field(
+      r,
+      "category",
+      codeableConceptSchema.transform((c) => [c]),
+    ) ??
     [];
   return cats.flatMap((c) =>
     (c.coding ?? []).map((x) => (x.code ?? "").toLowerCase()),
@@ -235,7 +243,8 @@ export function matchesCode(
   const code = field(r, "code", codeableConceptSchema);
   if (hasText(loinc)) {
     const hit = (code?.coding ?? []).some(
-      (c) => c.code === loinc && (!hasText(c.system) || c.system === SYSTEMS.loinc),
+      (c) =>
+        c.code === loinc && (!hasText(c.system) || c.system === SYSTEMS.loinc),
     );
     if (!hit) return false;
   }

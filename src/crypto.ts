@@ -29,7 +29,10 @@ export function createSealer(keyBase64: string, keyName = "ENCRYPTION_KEY") {
     open(sealed: string, context?: string): string {
       if (hasText(context) !== sealed.startsWith("v2."))
         throw new Error("Credential context mismatch");
-      const raw = Buffer.from(hasText(context) ? sealed.slice(3) : sealed, "base64");
+      const raw = Buffer.from(
+        hasText(context) ? sealed.slice(3) : sealed,
+        "base64",
+      );
       const iv = raw.subarray(0, 12);
       const tag = raw.subarray(raw.length - 16);
       const enc = raw.subarray(12, raw.length - 16);

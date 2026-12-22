@@ -65,9 +65,7 @@ export interface AuthorizeUrlOptions {
 /** Standalone patient launch authorize URL with PKCE S256, state and aud. */
 export function buildAuthorizeUrl(options: AuthorizeUrlOptions): string {
   const scope =
-    typeof options.scope === "string"
-      ? options.scope
-      : options.scope.join(" ");
+    typeof options.scope === "string" ? options.scope : options.scope.join(" ");
   if (options.allowWriteScopes !== true) assertReadOnlyScopes(scope);
   const methods = options.config.code_challenge_methods_supported;
   if (methods && methods.length > 0 && !methods.includes("S256")) {

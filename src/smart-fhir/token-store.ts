@@ -50,7 +50,13 @@ const connectionRowSchema = z
     label: nullableString,
     fhir_base_url: z.string(),
     patient_id: nullableString,
-    status: z.enum(["pending", "active", "needs_reconnect", "error", "revoked"]),
+    status: z.enum([
+      "pending",
+      "active",
+      "needs_reconnect",
+      "error",
+      "revoked",
+    ]),
     scope: nullableString,
     access_expires_at: nullableDate,
     refresh_expires_at: nullableDate,
@@ -59,22 +65,20 @@ const connectionRowSchema = z
     last_error: nullableString,
     metadata: jsonObject.nullish().transform((v) => v ?? {}),
   })
-  .transform(
-    (r): ConnectionInfo => ({
-      id: r.id,
-      label: r.label,
-      fhirBaseUrl: r.fhir_base_url,
-      patientId: r.patient_id,
-      status: r.status,
-      scope: r.scope,
-      accessExpiresAt: r.access_expires_at,
-      refreshExpiresAt: r.refresh_expires_at,
-      lastRefreshedAt: r.last_refreshed_at,
-      lastSyncAt: r.last_sync_at,
-      lastError: r.last_error,
-      metadata: r.metadata,
-    }),
-  );
+  .transform((r): ConnectionInfo => ({
+    id: r.id,
+    label: r.label,
+    fhirBaseUrl: r.fhir_base_url,
+    patientId: r.patient_id,
+    status: r.status,
+    scope: r.scope,
+    accessExpiresAt: r.access_expires_at,
+    refreshExpiresAt: r.refresh_expires_at,
+    lastRefreshedAt: r.last_refreshed_at,
+    lastSyncAt: r.last_sync_at,
+    lastError: r.last_error,
+    metadata: r.metadata,
+  }));
 
 const sealedRowSchema = z.object({ tokens_sealed: nullableString });
 
@@ -97,11 +101,7 @@ const tokenSetSchema = z.object({
 });
 
 /** Opens a sealed token blob and checks its shape. */
-function openTokens(
-  sealer: Sealer,
-  sealed: string,
-  id: string,
-): SmartTokenSet {
+function openTokens(sealer: Sealer, sealed: string, id: string): SmartTokenSet {
   return tokenSetSchema.parse(JSON.parse(sealer.open(sealed, tokenAad(id))));
 }
 

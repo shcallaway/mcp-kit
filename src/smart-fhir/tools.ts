@@ -1,3 +1,6 @@
+import { z } from "zod";
+
+import { hasText } from "../text.js";
 // Shared read-only MCP tool catalog for health-records servers
 // across providers. Every server exposes the
 // same op names and output shape so an agent can fan one question out to all
@@ -20,6 +23,7 @@ import {
   ref,
 } from "./format.js";
 import type { CachedResource } from "./resource-cache.js";
+import { codeableConceptSchema, field } from "./schemas.js";
 import {
   ACTIVE_MED,
   cite,
@@ -42,16 +46,16 @@ import {
   str,
   validateHealthRecordArgs,
 } from "./tool-support.js";
-import { z } from "zod";
-
-import { hasText } from "../text.js";
-import { codeableConceptSchema, field } from "./schemas.js";
 
 const participantSchema = z.array(
-  z.object({ individual: z.object({ display: z.string().optional() }).optional() }),
+  z.object({
+    individual: z.object({ display: z.string().optional() }).optional(),
+  }),
 );
 const locationSchema = z.array(
-  z.object({ location: z.object({ display: z.string().optional() }).optional() }),
+  z.object({
+    location: z.object({ display: z.string().optional() }).optional(),
+  }),
 );
 
 export {
@@ -153,8 +157,7 @@ const ops: HealthRecordOperation[] = [
       const latestVitals = new Map<string, CachedResource>();
       for (const o of obs.filter((x) => isVital(x.resource))) {
         const code = field(o.resource, "code", codeableConceptSchema);
-        const key =
-          codeLabel(code) || codeText(code);
+        const key = codeLabel(code) || codeText(code);
         if (!latestVitals.has(key)) latestVitals.set(key, o);
       }
       lines.push(
@@ -347,7 +350,8 @@ const ops: HealthRecordOperation[] = [
     async run(ctx, args) {
       const loinc = str(args.loinc);
       const name = str(args.name);
-      if (!hasText(loinc) && !hasText(name)) throw new Error('Pass "loinc" or "name"');
+      if (!hasText(loinc) && !hasText(name))
+        throw new Error('Pass "loinc" or "name"');
       const { s, rows } = await listType(ctx, args, "Observation", 20000);
       const hits = rows
         .filter((r) => matchesCode(r.resource, name, loinc))

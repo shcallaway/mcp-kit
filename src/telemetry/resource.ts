@@ -112,8 +112,7 @@ export function resourceAttributes(
     "deployment.environment": environment,
     "deployment.environment.name": environment,
     "process.runtime.name": runtimeName(),
-    "process.runtime.version":
-      bunVersion() ?? process.versions.node,
+    "process.runtime.version": bunVersion() ?? process.versions.node,
   };
   const sha = env.RAILWAY_GIT_COMMIT_SHA ?? env.GIT_SHA ?? env.SOURCE_COMMIT;
   if (hasText(sha)) attrs["service.version"] = sha;

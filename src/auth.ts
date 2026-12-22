@@ -111,7 +111,9 @@ function sherwoodPlugin(pool: Pool, sherwood: SherwoodAuthConfig) {
         // better-auth verifies the id_token (JWKS, issuer, audience, nonce)
         // before calling this.
         getUserInfo: async (tokens) => {
-          const claims = hasText(tokens.idToken) ? idTokenClaims(tokens.idToken) : null;
+          const claims = hasText(tokens.idToken)
+            ? idTokenClaims(tokens.idToken)
+            : null;
           if (!claims || typeof claims.sub !== "string") return null;
           if (
             typeof claims.email !== "string" ||

@@ -84,6 +84,8 @@ export function sherwoodAuthConfigFromEnv(
   return {
     clientId,
     clientSecret,
-    ...(hasText(env.SHERWOOD_AUTH_ISSUER) ? { issuer: env.SHERWOOD_AUTH_ISSUER } : {}),
+    ...(hasText(env.SHERWOOD_AUTH_ISSUER)
+      ? { issuer: env.SHERWOOD_AUTH_ISSUER }
+      : {}),
   };
 }

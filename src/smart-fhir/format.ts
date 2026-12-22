@@ -16,7 +16,12 @@ import {
   referenceSchema,
   refRangeSchema,
 } from "./schemas.js";
-import type { CodeableConcept, Coding, FhirResource, Quantity } from "./types.js";
+import type {
+  CodeableConcept,
+  Coding,
+  FhirResource,
+  Quantity,
+} from "./types.js";
 
 export const SYSTEMS = {
   loinc: "http://loinc.org",
@@ -28,11 +33,16 @@ export const SYSTEMS = {
 
 type Fields = Record<string, unknown>;
 
-const cc = (x: Fields | undefined, key: string) => field(x, key, codeableConceptSchema);
+const ccField = (x: Fields | undefined, key: string) =>
+  field(x, key, codeableConceptSchema);
 
 const fieldList = <T extends z.ZodType>(schema: T) => z.array(schema);
-const protocolSchema = fieldList(z.object({ doseNumberPositiveInt: z.number().optional() }));
-const reactionSchema = fieldList(z.object({ manifestation: codeableConceptList.optional() }));
+const protocolSchema = fieldList(
+  z.object({ doseNumberPositiveInt: z.number().optional() }),
+);
+const reactionSchema = fieldList(
+  z.object({ manifestation: codeableConceptList.optional() }),
+);
 const dosageSchema = fieldList(
   z.object({
     text: z.string().optional(),
@@ -49,7 +59,10 @@ const nameSchema = fieldList(
 );
 const componentSchema = fieldList(z.record(z.string(), z.unknown()));
 
-export function codingFor(cc: CodeableConcept | undefined, system: string): Coding | undefined {
+export function codingFor(
+  cc: CodeableConcept | undefined,
+  system: string,
+): Coding | undefined {
   return cc?.coding?.find((c) => c.system === system && hasText(c.code));
 }
 
@@ -140,7 +153,7 @@ function quantityUnit(q: Quantity): string {
 function valueText(x: Record<string, unknown>): string {
   const quantity = field(x, "valueQuantity", quantitySchema);
   if (quantity) return formatQuantity(quantity);
-  const concept = cc(x, "valueCodeableConcept");
+  const concept = ccField(x, "valueCodeableConcept");
   if (concept) return codeText(concept);
   if (typeof x.valueString === "string") return x.valueString;
   if (typeof x.valueBoolean === "boolean") return x.valueBoolean ? "yes" : "no";
@@ -166,9 +179,11 @@ export function observationValue(obs: FhirResource): string {
   if (v) return v;
   const comps = field(x, "component", componentSchema) ?? [];
   if (comps.length > 0) {
-    return comps.map((c) => `${codeText(cc(c, "code"))} ${valueText(c)}`.trim()).join("; ");
+    return comps
+      .map((c) => `${codeText(ccField(c, "code"))} ${valueText(c)}`.trim())
+      .join("; ");
   }
-  const absent = codeText(cc(x, "dataAbsentReason"));
+  const absent = codeText(ccField(x, "dataAbsentReason"));
   return absent ? `(${absent})` : "";
 }
 
@@ -181,7 +196,8 @@ export function referenceRangeText(obs: FhirResource): string {
   const low = rr.low?.value;
   const high = rr.high?.value;
   const unit = rr.high?.unit ?? rr.low?.unit ?? "";
-  if (low !== undefined && high !== undefined) return withUnit(`${low}–${high}`, unit);
+  if (low !== undefined && high !== undefined)
+    return withUnit(`${low}–${high}`, unit);
   if (low !== undefined) return withUnit(`≥${low}`, unit);
   if (high !== undefined) return withUnit(`≤${high}`, unit);
   return "";
@@ -219,8 +235,8 @@ export function labFlag(obs: FhirResource): string {
 export function formatLab(obs: FhirResource): string {
   const x = obs;
   const date = fhirDate(resourceDate(obs));
-  const name = codeText(cc(x, "code")) || "Observation";
-  const code = codeLabel(cc(x, "code"));
+  const name = codeText(ccField(x, "code")) || "Observation";
+  const code = codeLabel(ccField(x, "code"));
   const value = observationValue(obs);
   const range = referenceRangeText(obs);
   const flag = labFlag(obs);
@@ -247,18 +263,20 @@ export function formatLabs(observations: FhirResource[]): string {
 /** "2023-05-02 Type 2 diabetes (ICD-10 E11.9) — active, confirmed; onset 2021-01 — Condition/x" */
 export function formatCondition(c: FhirResource): string {
   const x = c;
-  const name = codeText(cc(x, "code")) || "Condition";
-  const code = codeLabel(cc(x, "code"));
+  const name = codeText(ccField(x, "code")) || "Condition";
+  const code = codeLabel(ccField(x, "code"));
   const clinical = codingFor(
-    cc(x, "clinicalStatus"),
+    ccField(x, "clinicalStatus"),
     "http://terminology.hl7.org/CodeSystem/condition-clinical",
   )?.code;
   const verification = codingFor(
-    cc(x, "verificationStatus"),
+    ccField(x, "verificationStatus"),
     "http://terminology.hl7.org/CodeSystem/condition-ver-status",
   )?.code;
   const onset = fhirDate(x.onsetDateTime ?? periodStart(x.onsetPeriod));
-  const abated = fhirDate(x.abatementDateTime ?? periodStart(x.abatementPeriod));
+  const abated = fhirDate(
+    x.abatementDateTime ?? periodStart(x.abatementPeriod),
+  );
   const parts = [
     [clinical, verification].filter(Boolean).join(", "),
     onset ? `onset ${onset}` : "",
@@ -277,9 +295,10 @@ export function formatConditions(conditions: FhirResource[]): string {
 /** "2021-04-10 COVID-19 mRNA (CVX 208) — completed, dose 2 — Immunization/x" */
 export function formatImmunization(i: FhirResource): string {
   const x = i;
-  const name = codeText(cc(x, "vaccineCode")) || "Immunization";
-  const code = codeLabel(cc(x, "vaccineCode"));
-  const dose = field(x, "protocolApplied", protocolSchema)?.[0]?.doseNumberPositiveInt;
+  const name = codeText(ccField(x, "vaccineCode")) || "Immunization";
+  const code = codeLabel(ccField(x, "vaccineCode"));
+  const dose = field(x, "protocolApplied", protocolSchema)?.[0]
+    ?.doseNumberPositiveInt;
   const doseText = dose === undefined ? "" : `dose ${dose}`;
   const detail = [typeof x.status === "string" ? x.status : "", doseText]
     .filter(Boolean)
@@ -296,13 +315,13 @@ export function formatImmunizations(items: FhirResource[]): string {
 /** "Penicillin — high criticality; hives — AllergyIntolerance/x" */
 export function formatAllergy(a: FhirResource): string {
   const x = a;
-  const name = codeText(cc(x, "code")) || "Allergy";
+  const name = codeText(ccField(x, "code")) || "Allergy";
   const reactions = (field(x, "reaction", reactionSchema) ?? [])
     .flatMap((r) => r.manifestation ?? [])
     .map(codeText)
     .filter(Boolean);
   const clinical = codingFor(
-    cc(x, "clinicalStatus"),
+    ccField(x, "clinicalStatus"),
     "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
   )?.code;
   const parts = [
@@ -325,19 +344,21 @@ function medicationConcept(
   medications: Map<string, FhirResource>,
 ): CodeableConcept | undefined {
   const x = r;
-  const direct = cc(x, "medicationCodeableConcept");
+  const direct = ccField(x, "medicationCodeableConcept");
   if (direct) return direct;
   const medicationReference = field(x, "medicationReference", referenceSchema);
   const reference = medicationReference?.reference;
   if (!hasText(reference)) return undefined;
   if (reference.startsWith("#")) {
-    const contained = field(x, "contained", fieldList(fhirResourceSchema))?.find(
-      (c) => `#${c.id}` === reference,
-    );
-    return cc(contained, "code");
+    const contained = field(
+      x,
+      "contained",
+      fieldList(fhirResourceSchema),
+    )?.find((c) => `#${c.id}` === reference);
+    return ccField(contained, "code");
   }
   const med = medications.get(reference.replace(/^.*?(Medication\/)/, "$1"));
-  const concept = cc(med, "code");
+  const concept = ccField(med, "code");
   if (concept) return concept;
   const display = medicationReference?.display;
   return hasText(display) ? { text: display } : undefined;
@@ -345,7 +366,10 @@ function medicationConcept(
 
 function dosageText(r: FhirResource): string {
   const x = r;
-  const d = (field(x, "dosageInstruction", dosageSchema) ?? field(x, "dosage", dosageSchema))?.[0];
+  const d = (
+    field(x, "dosageInstruction", dosageSchema) ??
+    field(x, "dosage", dosageSchema)
+  )?.[0];
   return d?.text ?? d?.patientInstruction ?? "";
 }
 
@@ -365,15 +389,27 @@ export interface MedicationGroup {
 
 const activeRank = (status: string) => (status === "active" ? 0 : 1);
 
-function medicationName(r: FhirResource, concept: CodeableConcept | undefined): string {
-  const unresolved = field(r, "medicationReference", referenceSchema)?.reference;
+function medicationName(
+  r: FhirResource,
+  concept: CodeableConcept | undefined,
+): string {
+  const unresolved = field(
+    r,
+    "medicationReference",
+    referenceSchema,
+  )?.reference;
   return (
-    codeText(concept) || (hasText(unresolved) ? `${unresolved} (unresolved)` : "Unknown medication")
+    codeText(concept) ||
+    (hasText(unresolved) ? `${unresolved} (unresolved)` : "Unknown medication")
   );
 }
 
 /** Folds one medication resource into its group: counts, date span, latest status and sig. */
-function addToGroup(g: MedicationGroup & { latest: string }, r: FhirResource, date: string): void {
+function addToGroup(
+  g: MedicationGroup & { latest: string },
+  r: FhirResource,
+  date: string,
+): void {
   g.refs.push(ref(r));
   if (r.resourceType === "MedicationRequest") g.requests++;
   else if (r.resourceType === "MedicationStatement") g.statements++;
@@ -398,12 +434,15 @@ function addToGroup(g: MedicationGroup & { latest: string }, r: FhirResource, da
 export function groupMedications(resources: FhirResource[]): MedicationGroup[] {
   const meds = new Map<string, FhirResource>();
   for (const r of resources) {
-    if (r.resourceType === "Medication" && hasText(r.id)) meds.set(`Medication/${r.id}`, r);
+    if (r.resourceType === "Medication" && hasText(r.id))
+      meds.set(`Medication/${r.id}`, r);
   }
   const groups = new Map<string, MedicationGroup & { latest: string }>();
   const sorted = resources
     .filter((r) => r.resourceType !== "Medication")
-    .toSorted((a, b) => (resourceDate(a) ?? "").localeCompare(resourceDate(b) ?? ""));
+    .toSorted((a, b) =>
+      (resourceDate(a) ?? "").localeCompare(resourceDate(b) ?? ""),
+    );
   for (const r of sorted) {
     const concept = medicationConcept(r, meds);
     const rx = codingFor(concept, SYSTEMS.rxnorm)?.code ?? null;
@@ -433,7 +472,9 @@ export function groupMedications(resources: FhirResource[]): MedicationGroup[] {
   return [...groups.values()]
     .map(({ latest: _latest, ...g }) => g)
     .toSorted(
-      (a, b) => activeRank(a.status) - activeRank(b.status) || b.lastDate.localeCompare(a.lastDate),
+      (a, b) =>
+        activeRank(a.status) - activeRank(b.status) ||
+        b.lastDate.localeCompare(a.lastDate),
     );
 }
 
@@ -442,7 +483,9 @@ export function groupMedications(resources: FhirResource[]): MedicationGroup[] {
 export function formatMedicationGroup(g: MedicationGroup): string {
   const counts = [
     g.requests ? `${g.requests} request${g.requests > 1 ? "s" : ""}` : "",
-    g.statements ? `${g.statements} statement${g.statements > 1 ? "s" : ""}` : "",
+    g.statements
+      ? `${g.statements} statement${g.statements > 1 ? "s" : ""}`
+      : "",
     g.dispenses ? `${g.dispenses} fill${g.dispenses > 1 ? "s" : ""}` : "",
   ].filter(Boolean);
   const span =
@@ -466,9 +509,13 @@ export function formatPatient(p: FhirResource): string {
   const x = p;
   const names = field(x, "name", nameSchema) ?? [];
   const n = names.find((v) => v.use === "official") ?? names[0];
-  const name = n?.text ?? [...(n?.given ?? []), n?.family].filter(Boolean).join(" ");
+  const name =
+    n?.text ?? [...(n?.given ?? []), n?.family].filter(Boolean).join(" ");
   const gender = typeof x.gender === "string" ? x.gender : "";
-  const born = typeof x.birthDate === "string" && x.birthDate !== "" ? `born ${x.birthDate}` : "";
+  const born =
+    typeof x.birthDate === "string" && x.birthDate !== ""
+      ? `born ${x.birthDate}`
+      : "";
   return [name, gender, born]
     .filter(Boolean)
     .join(", ")
@@ -495,9 +542,11 @@ export function formatResource(r: FhirResource): string {
       return formatMedications([r]);
   }
   const label =
-    codeText(cc(x, "code")) ||
-    codeText(field(x, "type", codeableConceptList)?.[0] ?? cc(x, "type")) ||
-    codeText(cc(x, "category")) ||
+    codeText(ccField(x, "code")) ||
+    codeText(
+      field(x, "type", codeableConceptList)?.[0] ?? ccField(x, "type"),
+    ) ||
+    codeText(ccField(x, "category")) ||
     (typeof x.description === "string" ? x.description : "") ||
     (typeof x.title === "string" ? x.title : "") ||
     r.resourceType;

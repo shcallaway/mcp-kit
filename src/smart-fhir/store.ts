@@ -138,18 +138,16 @@ const pendingRowSchema = z
     error: nullableString,
     metadata: jsonObject.nullish().transform((v) => v ?? {}),
   })
-  .transform(
-    (r): PendingAuth => ({
-      state: r.state,
-      connectionId: r.connection_id,
-      fhirBaseUrl: r.fhir_base_url,
-      redirectUri: r.redirect_uri,
-      codeVerifier: r.code_verifier,
-      code: r.code,
-      error: r.error,
-      metadata: r.metadata,
-    }),
-  );
+  .transform((r): PendingAuth => ({
+    state: r.state,
+    connectionId: r.connection_id,
+    fhirBaseUrl: r.fhir_base_url,
+    redirectUri: r.redirect_uri,
+    codeVerifier: r.code_verifier,
+    code: r.code,
+    error: r.error,
+    metadata: r.metadata,
+  }));
 
 const idRowSchema = z.object({ id: z.string() });
 

@@ -4,11 +4,7 @@
 import { z } from "zod";
 
 import { hasText } from "../text.js";
-import {
-  nullableDate,
-  nullableString,
-  queryRows,
-} from "./rows.js";
+import { nullableDate, nullableString, queryRows } from "./rows.js";
 import { fhirResourceSchema } from "./schemas.js";
 import {
   type Queryable,
@@ -51,15 +47,13 @@ const cachedRowSchema = z
     effective_at: nullableDate,
     last_updated: nullableDate,
   })
-  .transform(
-    (r): CachedResource => ({
-      source: r.source,
-      resource: r.resource,
-      text: r.text,
-      effectiveAt: r.effective_at,
-      lastUpdated: r.last_updated,
-    }),
-  );
+  .transform((r): CachedResource => ({
+    source: r.source,
+    resource: r.resource,
+    text: r.text,
+    effectiveAt: r.effective_at,
+    lastUpdated: r.last_updated,
+  }));
 
 /** Sync run bookkeeping (sync_runs). */
 function syncRuns(pool: Queryable, t: SmartTableNames) {
@@ -113,7 +107,6 @@ function syncRuns(pool: Queryable, t: SmartTableNames) {
           ORDER BY started_at DESC LIMIT $2`,
         [source, limit],
       );
-
     },
   };
 }
