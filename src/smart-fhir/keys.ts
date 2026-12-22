@@ -9,10 +9,30 @@ import {
   type webcrypto,
 } from "node:crypto";
 
+import { z } from "zod";
+
+import { hasText } from "../text.js";
 import { base64url } from "./launch.js";
 import type { SmartConfiguration } from "./types.js";
 
 type JsonWebKey = webcrypto.JsonWebKey;
+
+const jwkString = z.string().optional();
+const jwkSchema = z.looseObject({
+  kid: jwkString,
+  kty: jwkString,
+  crv: jwkString,
+  d: jwkString,
+  dp: jwkString,
+  dq: jwkString,
+  e: jwkString,
+  n: jwkString,
+  p: jwkString,
+  q: jwkString,
+  qi: jwkString,
+  x: jwkString,
+  y: jwkString,
+});
 
 export type JwsAlg = "RS384" | "RS256" | "ES384" | "ES256";
 
@@ -57,7 +77,9 @@ export function parseClientKey(material: string, kid?: string): ClientKey {
   let privateKey: KeyObject;
   let jwkKid: string | undefined;
   if (raw.startsWith("{")) {
-    const jwk = JSON.parse(raw) as JsonWebKey & { kid?: string };
+    const parsed = jwkSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) throw new Error("Invalid private JWK");
+    const jwk = parsed.data;
     jwkKid = jwk.kid;
     privateKey = createPrivateKey({ key: jwk, format: "jwk" });
   } else {
@@ -93,7 +115,7 @@ export function loadClientKeysFromEnv(
   name = "SMART_CLIENT_PRIVATE_KEY",
 ): { current: ClientKey; all: ClientKey[] } {
   const material = env[name];
-  if (!material) throw new Error(`${name} is not set`);
+  if (!hasText(material)) throw new Error(`${name} is not set`);
   const kidOverride = env[`${name}_KID`];
   const current = parseClientKey(
     material,
@@ -101,7 +123,7 @@ export function loadClientKeysFromEnv(
   );
   const all = [current];
   const previous = env[`${name}_PREVIOUS`];
-  if (previous) all.push(parseClientKey(previous));
+  if (hasText(previous)) all.push(parseClientKey(previous));
   return { current, all };
 }
 

@@ -1,5 +1,37 @@
 import { type FetchLike, SmartHttpError, safePath, trimSlash } from "./http.js";
-import type { FhirResource, SmartConfiguration } from "./types.js";
+import { z } from "zod";
+
+import { hasText } from "../text.js";
+import { smartConfigurationSchema } from "./schemas.js";
+import type { SmartConfiguration } from "./types.js";
+
+const metadataSchema = z.object({
+  rest: z
+    .array(
+      z.object({
+        security: z
+          .object({
+            extension: z
+              .array(
+                z.object({
+                  url: z.string(),
+                  extension: z
+                    .array(
+                      z.object({
+                        url: z.string(),
+                        valueUri: z.string().optional(),
+                      }),
+                    )
+                    .optional(),
+                }),
+              )
+              .optional(),
+          })
+          .optional(),
+      }),
+    )
+    .optional(),
+});
 
 const OAUTH_URIS =
   "http://fhir-registry.smarthealthit.org/StructureDefinition/oauth-uris";
@@ -20,8 +52,13 @@ export async function discoverSmartConfiguration(
     signal: options.signal ?? null,
   });
   if (res.ok) {
-    const config = (await res.json()) as SmartConfiguration;
-    if (config.authorization_endpoint && config.token_endpoint) return config;
+    const config = smartConfigurationSchema.safeParse(await res.json());
+    if (
+      config.success &&
+      hasText(config.data.authorization_endpoint) &&
+      hasText(config.data.token_endpoint)
+    )
+      return config.data;
   }
   const meta = await doFetch(`${base}/metadata`, {
     headers: { accept: "application/fhir+json" },
@@ -33,17 +70,8 @@ export async function discoverSmartConfiguration(
       meta.status,
     );
   }
-  const statement = (await meta.json()) as FhirResource & {
-    rest?: {
-      security?: {
-        extension?: {
-          url: string;
-          extension?: { url: string; valueUri?: string }[];
-        }[];
-      };
-    }[];
-  };
-  const ext = statement.rest
+  const statement = metadataSchema.safeParse(await meta.json());
+  const ext = (statement.success ? statement.data.rest : undefined)
     ?.flatMap((r) => r.security?.extension ?? [])
     .find((e) => e.url === OAUTH_URIS);
   const uri = (name: string) =>
@@ -51,7 +79,7 @@ export async function discoverSmartConfiguration(
   const authorize = uri("authorize");
   const token = uri("token");
   const revoke = uri("revoke");
-  if (!authorize || !token) {
+  if (!hasText(authorize) || !hasText(token)) {
     throw new SmartHttpError(
       `No SMART endpoints advertised by ${safePath(base)}`,
       404,

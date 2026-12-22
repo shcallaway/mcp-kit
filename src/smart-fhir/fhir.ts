@@ -1,5 +1,15 @@
 import { type FetchLike, SmartHttpError, sleep, trimSlash } from "./http.js";
-import type { Bundle, FhirResource } from "./types.js";
+import { z } from "zod";
+
+import { hasText } from "../text.js";
+import { bundleSchema, fhirResourceSchema } from "./schemas.js";
+import type { FhirResource } from "./types.js";
+
+const binarySchema = z.looseObject({
+  resourceType: z.string(),
+  contentType: z.string().optional(),
+  data: z.string().optional(),
+});
 
 export interface FhirClientOptions {
   /** FHIR R4 base URL (the `aud`). */
@@ -103,16 +113,19 @@ export class FhirClient {
     }
   }
 
-  async read<T extends FhirResource = FhirResource>(
-    type: string,
-    id: string,
-  ): Promise<T> {
+  async read(type: string, id: string): Promise<FhirResource> {
     const res = await this.getRaw(
       `${type}/${encodeURIComponent(id)}`,
       "application/fhir+json",
       type,
     );
-    return (await res.json()) as T;
+    const parsed = fhirResourceSchema.safeParse(await res.json());
+    if (!parsed.success)
+      throw new SmartHttpError(
+        `FHIR ${type} read returned an invalid resource`,
+        res.status,
+      );
+    return parsed.data;
   }
 
   /**
@@ -131,12 +144,18 @@ export class FhirClient {
     let next: string | undefined =
       `${type}${qs.size > 0 ? `?${qs.toString()}` : ""}`;
     const maxPages = this.options.maxPages ?? 200;
-    for (let page = 0; next && page < maxPages; page++) {
+    for (let page = 0; hasText(next) && page < maxPages; page++) {
       const res = await this.getRaw(next, "application/fhir+json", type);
-      const bundle = (await res.json()) as Bundle;
+      const parsed = bundleSchema.safeParse(await res.json());
+      if (!parsed.success)
+        throw new SmartHttpError(
+          `FHIR ${type} search returned an invalid bundle`,
+          res.status,
+        );
+      const bundle = parsed.data;
       for (const entry of bundle.entry ?? []) {
         const r = entry.resource;
-        if (!r || r.resourceType === "OperationOutcome") continue;
+        if (r === undefined || r.resourceType === "OperationOutcome") continue;
         yield r;
       }
       next = bundle.link?.find((l) => l.relation === "next")?.url;
@@ -166,14 +185,12 @@ export class FhirClient {
     );
     const ct = res.headers.get("content-type") ?? "";
     if (ct.includes("json")) {
-      const json = (await res.json()) as FhirResource & {
-        contentType?: string;
-        data?: string;
-      };
-      if (json.resourceType === "Binary") {
+      const json: unknown = await res.json();
+      const binary = binarySchema.safeParse(json);
+      if (binary.success && binary.data.resourceType === "Binary") {
         return {
-          contentType: json.contentType ?? "application/octet-stream",
-          data: Buffer.from(json.data ?? "", "base64"),
+          contentType: binary.data.contentType ?? "application/octet-stream",
+          data: Buffer.from(binary.data.data ?? "", "base64"),
         };
       }
       return { contentType: ct, data: Buffer.from(JSON.stringify(json)) };
