@@ -2,9 +2,12 @@
 // refresh-under-row-lock flow and token-free connection views.
 // pg is an optional peer dependency; only its types are imported here.
 import type pg from "pg";
+import { z } from "zod";
 
+import { hasText } from "../text.js";
 import { SmartHttpError } from "./http.js";
 import { defaultLogger, type SmartLogger } from "./log.js";
+import { jsonObject, nullableDate, nullableString, queryRows } from "./rows.js";
 import {
   type Queryable,
   type Sealer,
@@ -41,21 +44,65 @@ export interface ConnectionInfo {
   metadata: Record<string, unknown>;
 }
 
-function rowToInfo(r: Record<string, unknown>): ConnectionInfo {
-  return {
-    id: r.id as string,
-    label: (r.label as string | null) ?? null,
-    fhirBaseUrl: r.fhir_base_url as string,
-    patientId: (r.patient_id as string | null) ?? null,
-    status: r.status as ConnectionStatus,
-    scope: (r.scope as string | null) ?? null,
-    accessExpiresAt: (r.access_expires_at as Date | null) ?? null,
-    refreshExpiresAt: (r.refresh_expires_at as Date | null) ?? null,
-    lastRefreshedAt: (r.last_refreshed_at as Date | null) ?? null,
-    lastSyncAt: (r.last_sync_at as Date | null) ?? null,
-    lastError: (r.last_error as string | null) ?? null,
-    metadata: (r.metadata as Record<string, unknown> | null) ?? {},
-  };
+const connectionRowSchema = z
+  .object({
+    id: z.string(),
+    label: nullableString,
+    fhir_base_url: z.string(),
+    patient_id: nullableString,
+    status: z.enum(["pending", "active", "needs_reconnect", "error", "revoked"]),
+    scope: nullableString,
+    access_expires_at: nullableDate,
+    refresh_expires_at: nullableDate,
+    last_refreshed_at: nullableDate,
+    last_sync_at: nullableDate,
+    last_error: nullableString,
+    metadata: jsonObject.nullish().transform((v) => v ?? {}),
+  })
+  .transform(
+    (r): ConnectionInfo => ({
+      id: r.id,
+      label: r.label,
+      fhirBaseUrl: r.fhir_base_url,
+      patientId: r.patient_id,
+      status: r.status,
+      scope: r.scope,
+      accessExpiresAt: r.access_expires_at,
+      refreshExpiresAt: r.refresh_expires_at,
+      lastRefreshedAt: r.last_refreshed_at,
+      lastSyncAt: r.last_sync_at,
+      lastError: r.last_error,
+      metadata: r.metadata,
+    }),
+  );
+
+const sealedRowSchema = z.object({ tokens_sealed: nullableString });
+
+const nullableNumber = z
+  .number()
+  .nullish()
+  .transform((v) => v ?? null);
+const tokenSetSchema = z.object({
+  accessToken: z.string(),
+  tokenType: z.string(),
+  expiresAt: nullableNumber,
+  refreshToken: nullableString,
+  refreshExpiresAt: nullableNumber,
+  scope: z.string().default(""),
+  patient: nullableString,
+  encounter: nullableString,
+  idToken: nullableString,
+  fhirUser: nullableString,
+  issuedAt: z.number().default(0),
+});
+
+/** Opens a sealed token blob and checks its shape. */
+function openTokens(
+  sealer: Sealer,
+  sealed: string,
+  id: string,
+): SmartTokenSet {
+  return tokenSetSchema.parse(JSON.parse(sealer.open(sealed, tokenAad(id))));
 }
 
 /** AAD binding a sealed token blob to its connection row. */
@@ -111,14 +158,14 @@ async function loadTokens(
   { pool, sealer, t }: TokenStoreContext,
   id: string,
 ): Promise<SmartTokenSet | null> {
-  const { rows } = await pool.query(
+  const [row] = await queryRows(
+    pool,
+    sealedRowSchema,
     `SELECT tokens_sealed FROM ${t.connections} WHERE id = $1`,
     [id],
   );
-  const sealed = rows[0]?.tokens_sealed as string | undefined;
-  return sealed
-    ? (JSON.parse(sealer.open(sealed, tokenAad(id))) as SmartTokenSet)
-    : null;
+  const sealed = row?.tokens_sealed;
+  return hasText(sealed) ? openTokens(sealer, sealed, id) : null;
 }
 
 /** Records a failed refresh (dead refresh token or transient error) and logs it. */
@@ -129,7 +176,7 @@ async function recordRefreshFailure(
   error: unknown,
 ): Promise<void> {
   const code = error instanceof SmartHttpError ? error.oauthError : "";
-  const dead = code ? RECONNECT_ERRORS.has(code) : false;
+  const dead = hasText(code) ? RECONNECT_ERRORS.has(code) : false;
   await client.query(
     `UPDATE ${t.connections} SET status = $2, last_error = $3,
        updated_at = now() WHERE id = $1`,
@@ -170,17 +217,19 @@ async function refreshLocked(
 ): Promise<AccessToken> {
   const { sealer, t, log } = ctx;
   await client.query("BEGIN");
-  const { rows } = await client.query(
+  const [row] = await queryRows(
+    client,
+    sealedRowSchema,
     `SELECT tokens_sealed, token_version FROM ${t.connections}
       WHERE id = $1 FOR UPDATE`,
     [id],
   );
-  const sealed = rows[0]?.tokens_sealed as string | undefined;
-  if (!sealed) {
+  const sealed = row?.tokens_sealed;
+  if (!hasText(sealed)) {
     await client.query("ROLLBACK");
     throw new SmartHttpError(`Connection ${id} has no tokens`, 401);
   }
-  const tokens = JSON.parse(sealer.open(sealed, tokenAad(id))) as SmartTokenSet;
+  const tokens = openTokens(sealer, sealed, id);
   // Another caller may have refreshed while we waited for the lock.
   if (usable(tokens)) {
     await client.query("COMMIT");
@@ -302,18 +351,21 @@ function connectionQueries({ pool, t }: TokenStoreContext) {
     },
 
     async get(id: string): Promise<ConnectionInfo | null> {
-      const { rows } = await pool.query(
+      const [row] = await queryRows(
+        pool,
+        connectionRowSchema,
         `SELECT * FROM ${t.connections} WHERE id = $1`,
         [id],
       );
-      return rows[0] ? rowToInfo(rows[0]) : null;
+      return row ?? null;
     },
 
     async list(): Promise<ConnectionInfo[]> {
-      const { rows } = await pool.query(
+      return queryRows(
+        pool,
+        connectionRowSchema,
         `SELECT * FROM ${t.connections} ORDER BY id`,
       );
-      return rows.map(rowToInfo);
     },
 
     /**
@@ -323,7 +375,9 @@ function connectionQueries({ pool, t }: TokenStoreContext) {
     async needingAttention(
       withinMs = 7 * 86_400_000,
     ): Promise<ConnectionInfo[]> {
-      const { rows } = await pool.query(
+      return queryRows(
+        pool,
+        connectionRowSchema,
         `SELECT * FROM ${t.connections}
           WHERE status <> 'active'
              OR (refresh_expires_at IS NOT NULL
@@ -331,7 +385,6 @@ function connectionQueries({ pool, t }: TokenStoreContext) {
           ORDER BY id`,
         [withinMs],
       );
-      return rows.map(rowToInfo);
     },
 
     /** Drops tokens and the cached records for a connection. */

@@ -1,6 +1,15 @@
 // Postgres persistence for SMART on FHIR records: the fhir_resources jsonb
 // cache and the sync_runs log.
 // pg is an optional peer dependency; only its types are imported here.
+import { z } from "zod";
+
+import { hasText } from "../text.js";
+import {
+  nullableDate,
+  nullableString,
+  queryRows,
+} from "./rows.js";
+import { fhirResourceSchema } from "./schemas.js";
 import {
   type Queryable,
   type SmartTableNames,
@@ -16,15 +25,54 @@ export interface CachedResource {
   lastUpdated: Date | null;
 }
 
+const idSchema = z.union([z.string(), z.number()]).transform(String);
+
+const syncRunRowSchema = z.object({
+  id: idSchema,
+  trigger: z.string(),
+  status: z.string(),
+  counts: z
+    .record(z.string(), z.number())
+    .nullish()
+    .transform((v) => v ?? {}),
+  errors: z
+    .record(z.string(), z.union([z.string(), z.number()]))
+    .nullish()
+    .transform((v) => v ?? {}),
+  started_at: z.date(),
+  finished_at: nullableDate,
+});
+
+const cachedRowSchema = z
+  .object({
+    source: z.string(),
+    resource: fhirResourceSchema,
+    text: nullableString,
+    effective_at: nullableDate,
+    last_updated: nullableDate,
+  })
+  .transform(
+    (r): CachedResource => ({
+      source: r.source,
+      resource: r.resource,
+      text: r.text,
+      effectiveAt: r.effective_at,
+      lastUpdated: r.last_updated,
+    }),
+  );
+
 /** Sync run bookkeeping (sync_runs). */
 function syncRuns(pool: Queryable, t: SmartTableNames) {
   return {
     async startRun(source: string, trigger = "scheduled"): Promise<number> {
-      const { rows } = await pool.query(
+      const [row] = await queryRows(
+        pool,
+        z.object({ id: idSchema }),
         `INSERT INTO ${t.syncRuns} (source, trigger) VALUES ($1, $2) RETURNING id`,
         [source, trigger],
       );
-      return Number(rows[0].id);
+      if (row === undefined) throw new Error("sync run insert returned no id");
+      return Number(row.id);
     },
 
     async finishRun(
@@ -35,7 +83,9 @@ function syncRuns(pool: Queryable, t: SmartTableNames) {
         errors: Record<string, string | number>;
       },
     ): Promise<void> {
-      const { rows } = await pool.query(
+      const [row] = await queryRows(
+        pool,
+        z.object({ source: z.string() }),
         `UPDATE ${t.syncRuns} SET status = $2, counts = $3, errors = $4,
             finished_at = now() WHERE id = $1 RETURNING source`,
         [
@@ -45,31 +95,25 @@ function syncRuns(pool: Queryable, t: SmartTableNames) {
           JSON.stringify(result.errors),
         ],
       );
-      if (rows[0] && result.status !== "error") {
+      if (row !== undefined && result.status !== "error") {
         await pool.query(
           `UPDATE ${t.connections} SET last_sync_at = now(), updated_at = now()
             WHERE id = $1`,
-          [rows[0].source],
+          [row.source],
         );
       }
     },
 
     async lastRuns(source: string, limit = 5) {
-      const { rows } = await pool.query(
+      return queryRows(
+        pool,
+        syncRunRowSchema,
         `SELECT id, trigger, status, counts, errors, started_at, finished_at
            FROM ${t.syncRuns} WHERE source = $1
           ORDER BY started_at DESC LIMIT $2`,
         [source, limit],
       );
-      return rows as {
-        id: string;
-        trigger: string;
-        status: string;
-        counts: Record<string, number>;
-        errors: Record<string, string | number>;
-        started_at: Date;
-        finished_at: Date | null;
-      }[];
+
     },
   };
 }
@@ -88,7 +132,7 @@ function resourceWrites(pool: Queryable, t: SmartTableNames) {
       }[],
     ): Promise<number> {
       const rows = items
-        .filter((i) => i.resource.id)
+        .filter((i) => hasText(i.resource.id))
         .map((i) => ({
           t: i.resource.resourceType,
           i: i.resource.id,
@@ -146,7 +190,9 @@ function resourceReads(pool: Queryable, t: SmartTableNames) {
         limit?: number;
       } = {},
     ): Promise<CachedResource[]> {
-      const { rows } = await pool.query(
+      return queryRows(
+        pool,
+        cachedRowSchema,
         `SELECT source, resource, text, effective_at, last_updated
            FROM ${t.resources}
           WHERE resource_type = ANY($1::text[])
@@ -161,7 +207,6 @@ function resourceReads(pool: Queryable, t: SmartTableNames) {
           opts.limit ?? 500,
         ],
       );
-      return rows.map(toCached);
     },
 
     async get(
@@ -169,7 +214,9 @@ function resourceReads(pool: Queryable, t: SmartTableNames) {
       id: string,
       source?: string | null,
     ): Promise<CachedResource | null> {
-      const { rows } = await pool.query(
+      const [row] = await queryRows(
+        pool,
+        cachedRowSchema,
         `SELECT source, resource, text, effective_at, last_updated
            FROM ${t.resources}
           WHERE resource_type = $1 AND resource_id = $2
@@ -177,7 +224,7 @@ function resourceReads(pool: Queryable, t: SmartTableNames) {
           LIMIT 1`,
         [type, id, source ?? null],
       );
-      return rows[0] ? toCached(rows[0]) : null;
+      return row ?? null;
     },
 
     /** Case-insensitive substring search over resource JSON and note text. */
@@ -186,7 +233,9 @@ function resourceReads(pool: Queryable, t: SmartTableNames) {
       opts: { source?: string | null; types?: string[]; limit?: number } = {},
     ): Promise<CachedResource[]> {
       const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      const { rows } = await pool.query(
+      return queryRows(
+        pool,
+        cachedRowSchema,
         `SELECT source, resource, text, effective_at, last_updated
            FROM ${t.resources}
           WHERE (resource::text ILIKE $1 OR text ILIKE $1)
@@ -196,11 +245,12 @@ function resourceReads(pool: Queryable, t: SmartTableNames) {
           LIMIT $4`,
         [like, opts.source ?? null, opts.types ?? null, opts.limit ?? 50],
       );
-      return rows.map(toCached);
     },
 
     async counts(source?: string | null): Promise<Record<string, number>> {
-      const { rows } = await pool.query(
+      const rows = await queryRows(
+        pool,
+        z.object({ resource_type: z.string(), n: z.number() }),
         `SELECT resource_type, count(*)::int AS n FROM ${t.resources}
           WHERE ($1::text IS NULL OR source = $1)
           GROUP BY resource_type ORDER BY resource_type`,
@@ -217,16 +267,6 @@ export function createResourceCache(pool: Queryable, prefix = "") {
     ...syncRuns(pool, t),
     ...resourceWrites(pool, t),
     ...resourceReads(pool, t),
-  };
-}
-
-function toCached(r: Record<string, unknown>): CachedResource {
-  return {
-    source: r.source as string,
-    resource: r.resource as FhirResource,
-    text: (r.text as string | null) ?? null,
-    effectiveAt: (r.effective_at as Date | null) ?? null,
-    lastUpdated: (r.last_updated as Date | null) ?? null,
   };
 }
 
