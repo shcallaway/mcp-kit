@@ -6,7 +6,9 @@ import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { genericOAuth, magicLink } from "better-auth/plugins";
 import type { Pool } from "pg";
+import { z } from "zod";
 
+import { hasText } from "./text.js";
 import type { AuthConfig, SherwoodAuthConfig } from "./types.js";
 
 export type { AuthConfig, SherwoodAuthConfig } from "./types.js";
@@ -31,12 +33,18 @@ export function canonicalEmail(email: string): string {
   return `${local.split("+")[0]?.replace(/\./g, "")}@gmail.com`;
 }
 
+const claimsSchema = z.record(z.string(), z.unknown());
+const userEmailRowSchema = z.object({ email: z.string() });
+
 /** Claims of an id_token whose signature better-auth has already verified. */
 function idTokenClaims(idToken: string): Record<string, unknown> | null {
   const payload = idToken.split(".")[1];
-  if (!payload) return null;
+  if (!hasText(payload)) return null;
   try {
-    return JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const parsed = claimsSchema.safeParse(
+      JSON.parse(Buffer.from(payload, "base64url").toString("utf8")),
+    );
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -82,7 +90,7 @@ function sherwoodPlugin(pool: Pool, sherwood: SherwoodAuthConfig) {
   const issuer = (sherwood.issuer ?? process.env.SHERWOOD_AUTH_ISSUER)
     ?.trim()
     .replace(/\/$/, "");
-  if (!issuer)
+  if (!hasText(issuer))
     throw new Error(
       "Set SHERWOOD_AUTH_ISSUER or pass sherwood.issuer to enable OIDC",
     );
@@ -103,7 +111,9 @@ function sherwoodPlugin(pool: Pool, sherwood: SherwoodAuthConfig) {
         // better-auth verifies the id_token (JWKS, issuer, audience, nonce)
         // before calling this.
         getUserInfo: async (tokens) => {
-          const claims = tokens.idToken ? idTokenClaims(tokens.idToken) : null;
+          const claims = hasText(tokens.idToken)
+            ? idTokenClaims(tokens.idToken)
+            : null;
           if (!claims || typeof claims.sub !== "string") return null;
           if (
             typeof claims.email !== "string" ||
@@ -114,7 +124,7 @@ function sherwoodPlugin(pool: Pool, sherwood: SherwoodAuthConfig) {
             ? claims.emails.filter((e): e is string => typeof e === "string")
             : [];
           const email = await resolveExistingEmail(pool, claims.email, aliases);
-          if (!email) return null;
+          if (!hasText(email)) return null;
           return {
             // better-auth derives the account id from `sub` for OIDC providers
             // (discovery advertises signing algs); without it the callback fails
@@ -214,7 +224,8 @@ export function createPortalAuth(
               'SELECT email FROM "user" WHERE id = $1',
               [session.userId],
             );
-            return Boolean(result.rows[0] && isAllowed(result.rows[0].email));
+            const row = userEmailRowSchema.safeParse(result.rows[0]);
+            return row.success && isAllowed(row.data.email);
           },
         },
       },

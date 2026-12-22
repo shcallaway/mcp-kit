@@ -24,6 +24,7 @@ import {
   SeverityNumber,
 } from "@opentelemetry/api-logs";
 
+import { hasText } from "../text.js";
 import {
   recordHttpServer,
   recordToolCall,
@@ -48,8 +49,18 @@ const SKIP_PATHS = new Set([
 ]);
 const PATCHED = Symbol.for("shcallaway.mcp-kit.telemetry.patched");
 
-// oxlint-disable-next-line typescript/no-explicit-any -- patched seams take arbitrary user functions
-type AnyFn = (...args: any[]) => any;
+/** A function whose real signature is unknown at a patched seam; invoke it with `Reflect.apply`. */
+type Callable = (...args: never[]) => unknown;
+
+const isCallable = (value: unknown): value is Callable =>
+  typeof value === "function";
+
+/** An object or function (class, module namespace) whose properties are read as unknown. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  (typeof value === "object" || typeof value === "function") && value !== null;
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  isRecord(value) && isCallable(value.then);
 
 /** Text for a log field or exception: strings as-is, objects inspected (never "[object Object]"). */
 function asText(value: unknown): string {
@@ -73,9 +84,9 @@ function seconds(start: number): number {
 }
 
 function once<T extends object>(target: T, key: string): boolean {
-  const holder = target as Record<symbol, Set<string> | undefined>;
-  const marks = holder[PATCHED] ?? new Set<string>();
-  holder[PATCHED] = marks;
+  const existing: unknown = Reflect.get(target, PATCHED);
+  const marks: Set<unknown> = existing instanceof Set ? existing : new Set();
+  Reflect.set(target, PATCHED, marks);
   if (marks.has(key)) return false;
   marks.add(key);
   return true;
@@ -93,6 +104,9 @@ const SEVERITY = {
 } as const;
 type Level = keyof typeof SEVERITY;
 
+const isLevel = (value: string | undefined): value is Level =>
+  value !== undefined && Object.hasOwn(SEVERITY, value);
+
 function parseLine(args: unknown[]): {
   body: string;
   level?: string | undefined;
@@ -106,10 +120,9 @@ function parseLine(args: unknown[]): {
   if (args.length !== 1 || typeof first !== "string" || !first.startsWith("{"))
     return { body, attributes: {} };
   try {
-    const { level, message, event, msg, ...rest } = JSON.parse(first) as Record<
-      string,
-      unknown
-    >;
+    const parsed: unknown = JSON.parse(first);
+    if (!isRecord(parsed)) return { body, attributes: {} };
+    const { level, message, event, msg, ...rest } = parsed;
     return {
       body: asText(message ?? msg ?? event ?? body),
       level: typeof level === "string" ? level : undefined,
@@ -125,26 +138,20 @@ function parseLine(args: unknown[]): {
 export function mirrorConsole(logger: string, mode: LogMode): void {
   if (mode === "off" || !once(console, "console")) return;
   const otelLogger = logs.getLogger(logger);
-  const methods: Record<"log" | Level, Level> = {
-    log: "info",
-    debug: "debug",
-    info: "info",
-    warn: "warn",
-    error: "error",
-  };
-  for (const [method, fallback] of Object.entries(methods) as [
-    "log" | Level,
-    Level,
-  ][]) {
+  const methods: ["log" | Level, Level][] = [
+    ["log", "info"],
+    ["debug", "debug"],
+    ["info", "info"],
+    ["warn", "warn"],
+    ["error", "error"],
+  ];
+  for (const [method, fallback] of methods) {
     const original = console[method].bind(console);
     console[method] = (...args: unknown[]) => {
       original(...args);
       try {
         const parsed = parseLine(args);
-        const severity =
-          parsed.level && parsed.level in SEVERITY
-            ? (parsed.level as Level)
-            : fallback;
+        const severity = isLevel(parsed.level) ? parsed.level : fallback;
         const attributes: AnyValueMap = {};
         for (const [key, value] of Object.entries(parsed.attributes)) {
           const safe =
@@ -153,7 +160,7 @@ export function mirrorConsole(logger: string, mode: LogMode): void {
               : redactAttribute(key, value);
           if (safe !== undefined) attributes[key] = safe;
         }
-        if (parsed.event) attributes.event = parsed.event;
+        if (hasText(parsed.event)) attributes.event = parsed.event;
         const body =
           mode === "metadata"
             ? (parsed.event ?? "log")
@@ -219,7 +226,7 @@ function beginServerCall(
     ctx: trace.setSpan(parent, span),
     end(status, error) {
       span.setAttribute("http.response.status_code", status);
-      if (error) {
+      if (error !== undefined && error !== null) {
         span.recordException(error instanceof Error ? error : asText(error));
         span.setStatus({ code: SpanStatusCode.ERROR });
       } else if (status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
@@ -229,24 +236,25 @@ function beginServerCall(
   };
 }
 
-export function wrapFetchHandler<F extends AnyFn>(handler: F): F {
-  const wrapped = function (this: unknown, req: Request, ...rest: unknown[]) {
+export function wrapFetchHandler<F extends Callable>(handler: F): F;
+export function wrapFetchHandler(handler: Callable): Callable {
+  return function (this: unknown, req: Request, ...rest: unknown[]): unknown {
     let call: ServerCall | undefined;
     try {
       call = beginServerCall(req.method, req.url, req.headers);
     } catch {
       // telemetry must never break the request
     }
-    if (!call) return handler.call(this, req, ...rest);
+    if (!call) return Reflect.apply(handler, this, [req, ...rest]);
     const active = call;
     try {
-      const out = context.with(active.ctx, () =>
-        handler.call(this, req, ...rest),
+      const out: unknown = context.with(active.ctx, (): unknown =>
+        Reflect.apply(handler, this, [req, ...rest]),
       );
-      if (out && typeof out.then === "function") {
+      if (isThenable(out)) {
         return out.then(
-          (res: Response | undefined) => {
-            active.end(res?.status ?? 101);
+          (res: unknown) => {
+            active.end(statusOf(res) ?? 101);
             return res;
           },
           (error: unknown) => {
@@ -255,33 +263,36 @@ export function wrapFetchHandler<F extends AnyFn>(handler: F): F {
           },
         );
       }
-      active.end(out?.status ?? 101);
+      active.end(statusOf(out) ?? 101);
       return out;
     } catch (error) {
       active.end(500, error);
       throw error;
     }
   };
-  return wrapped as unknown as F;
+}
+
+function statusOf(response: unknown): number | undefined {
+  if (!isRecord(response)) return undefined;
+  return typeof response.status === "number" ? response.status : undefined;
 }
 
 /** Wrap Bun.serve's fetch handler (and function routes) for request metrics + server spans. */
 export function patchBunServe(): void {
-  const bun = (globalThis as { Bun?: { serve: AnyFn } }).Bun;
-  if (!bun?.serve || !once(bun, "serve")) return;
-  const original = bun.serve.bind(bun);
-  bun.serve = (options: Record<string, unknown> | null | undefined) => {
-    if (
-      options !== null &&
-      options !== undefined &&
-      typeof options === "object"
-    ) {
+  const bun: unknown = Reflect.get(globalThis, "Bun");
+  if (!isRecord(bun)) return;
+  const serve = bun.serve;
+  if (!isCallable(serve) || !once(bun, "serve")) return;
+  bun.serve = (options: unknown): unknown => {
+    if (isRecord(options)) {
       const next: Record<string, unknown> = { ...options };
-      if (typeof options.fetch === "function")
-        next.fetch = wrapFetchHandler(options.fetch as AnyFn);
-      return original(next);
+      const fetchHandler = options.fetch;
+      if (isCallable(fetchHandler)) next.fetch = wrapFetchHandler(fetchHandler);
+      const result: unknown = Reflect.apply(serve, bun, [next]);
+      return result;
     }
-    return original(options);
+    const result: unknown = Reflect.apply(serve, bun, [options]);
+    return result;
   };
 }
 
@@ -289,15 +300,22 @@ export function patchBunServe(): void {
 export function patchNodeHttpServer(): void {
   const proto = http.Server.prototype;
   if (!once(proto, "emit")) return;
-  // oxlint-disable-next-line typescript/unbound-method -- only ever invoked as original.call(this, ...), never detached
-  const original = proto.emit;
+  const emit: unknown = Reflect.get(proto, "emit");
+  if (!isCallable(emit)) return;
+  const callEmit = (
+    self: http.Server,
+    event: string | symbol,
+    args: unknown[],
+  ): boolean => Reflect.apply(emit, self, [event, ...args]) === true;
   proto.emit = function (
     this: http.Server,
     event: string | symbol,
     ...args: unknown[]
   ) {
-    if (event !== "request") return original.call(this, event, ...args);
-    const [req, res] = args as [http.IncomingMessage, http.ServerResponse];
+    if (event !== "request") return callEmit(this, event, args);
+    const [req, res] = args;
+    if (!isIncomingMessage(req) || !isServerResponse(res))
+      return callEmit(this, event, args);
     let call: ServerCall | undefined;
     try {
       const headers = new Headers();
@@ -308,7 +326,7 @@ export function patchNodeHttpServer(): void {
     } catch {
       // telemetry must never break the request
     }
-    if (!call) return original.call(this, event, ...args);
+    if (!call) return callEmit(this, event, args);
     const active = call;
     let ended = false;
     const finish = (aborted: boolean) => {
@@ -322,9 +340,20 @@ export function patchNodeHttpServer(): void {
     res.once("close", () => {
       finish(true);
     });
-    return context.with(active.ctx, () => original.call(this, event, ...args));
-  } as typeof proto.emit;
+    return context.with(active.ctx, () => callEmit(this, event, args));
+  };
 }
+
+const isIncomingMessage = (value: unknown): value is http.IncomingMessage =>
+  isRecord(value) && isRecord(value.headers);
+
+const isServerResponse = (value: unknown): value is http.ServerResponse =>
+  isRecord(value) &&
+  isCallable(value.once) &&
+  typeof value.statusCode === "number";
+
+const isClientRequest = (value: unknown): value is http.ClientRequest =>
+  isRecord(value) && isCallable(value.once) && typeof value.method === "string";
 
 // ---------------------------------------------------------------- outbound HTTP
 
@@ -415,10 +444,10 @@ function hostFromArgs(args: unknown[]): string | undefined {
   try {
     if (typeof first === "string") return new URL(first).hostname;
     if (first instanceof URL) return first.hostname;
-    const opts = (first ?? second) as
-      | { hostname?: string; host?: string }
-      | undefined;
-    return (opts?.hostname ?? opts?.host)?.replace(/:\d+$/, "");
+    const opts = first ?? second;
+    if (!isRecord(opts)) return undefined;
+    const host = opts.hostname ?? opts.host;
+    return typeof host === "string" ? host.replace(/:\d+$/, "") : undefined;
   } catch {
     return undefined;
   }
@@ -428,15 +457,16 @@ function hostFromArgs(args: unknown[]): string | undefined {
 export function patchNodeHttpClient(ignoredHosts: string[]): void {
   for (const mod of [http, https] as const) {
     for (const name of ["request", "get"] as const) {
-      const original = mod[name] as AnyFn;
+      const original: Callable = mod[name];
       if (!once(mod, name)) continue;
       (mod as Record<string, unknown>)[name] = function (
         this: unknown,
         ...args: unknown[]
       ) {
-        const req = original.apply(this, args) as http.ClientRequest;
+        const req: unknown = Reflect.apply(original, this, args);
+        if (!isClientRequest(req)) return req;
         const host = hostFromArgs(args);
-        if (!host || ignoredHosts.includes(host)) return req;
+        if (!hasText(host) || ignoredHosts.includes(host)) return req;
         const start = performance.now();
         let done = false;
         req.once("response", (res: http.IncomingMessage) => {
@@ -467,27 +497,32 @@ const TOOLS_CALL_PROBE = { method: "tools/call", params: { name: "probe" } };
 
 function isToolsCall(schemaOrMethod: unknown): boolean {
   if (schemaOrMethod === "tools/call") return true;
-  const schema = schemaOrMethod as { safeParse?: AnyFn } | undefined;
-  if (typeof schema?.safeParse !== "function") return false;
+  if (!isRecord(schemaOrMethod) || !isCallable(schemaOrMethod.safeParse))
+    return false;
   try {
-    return schema.safeParse(TOOLS_CALL_PROBE).success === true;
+    const result: unknown = Reflect.apply(
+      schemaOrMethod.safeParse,
+      schemaOrMethod,
+      [TOOLS_CALL_PROBE],
+    );
+    return isRecord(result) && result.success === true;
   } catch {
     return false;
   }
 }
 
 function toolLabel(request: unknown): string {
-  const r = request as
-    | { params?: { name?: unknown }; name?: unknown }
-    | undefined;
-  const raw = r?.params?.name ?? r?.name;
-  return typeof raw === "string" && raw
+  const params = isRecord(request) ? request.params : undefined;
+  const raw =
+    (isRecord(params) ? params.name : undefined) ??
+    (isRecord(request) ? request.name : undefined);
+  return typeof raw === "string" && raw !== ""
     ? raw.replace(/[^\w.-]/g, "_").slice(0, 64)
     : "unknown";
 }
 
-function wrapToolHandler(handler: AnyFn): AnyFn {
-  return async function (this: unknown, ...args: unknown[]) {
+function wrapToolHandler(handler: Callable): Callable {
+  return async function (this: unknown, ...args: unknown[]): Promise<unknown> {
     const name = toolLabel(args[0]);
     const start = performance.now();
     const span: Span = tracer().startSpan(`tools/call ${name}`, {
@@ -496,11 +531,11 @@ function wrapToolHandler(handler: AnyFn): AnyFn {
     });
     let outcome: ToolOutcome = "ok";
     try {
-      const result = await context.with(
+      const result: unknown = await context.with(
         trace.setSpan(context.active(), span),
-        () => handler.apply(this, args),
+        (): unknown => Reflect.apply(handler, this, args),
       );
-      if ((result as { isError?: boolean } | undefined)?.isError) {
+      if (isRecord(result) && result.isError === true) {
         outcome = "error";
         span.setStatus({ code: SpanStatusCode.ERROR });
       }
@@ -530,18 +565,22 @@ export async function patchMcpSdk(): Promise<string[]> {
     "@modelcontextprotocol/server",
   ]) {
     try {
-      const mod = (await import(spec)) as {
-        Server?: { prototype?: Record<string, AnyFn> };
-      };
-      const proto = mod.Server?.prototype;
-      if (!proto?.setRequestHandler || !once(proto, "setRequestHandler"))
-        continue;
+      const mod: unknown = await import(spec);
+      const server = isRecord(mod) ? mod.Server : undefined;
+      const proto = isRecord(server) ? server.prototype : undefined;
+      if (!isRecord(proto)) continue;
       const original = proto.setRequestHandler;
-      proto.setRequestHandler = function (this: unknown, ...args: unknown[]) {
+      if (!isCallable(original) || !once(proto, "setRequestHandler")) continue;
+      proto.setRequestHandler = function (
+        this: unknown,
+        ...args: unknown[]
+      ): unknown {
         const last = args.length - 1;
-        if (typeof args[last] === "function" && isToolsCall(args[0]))
-          args[last] = wrapToolHandler(args[last] as AnyFn);
-        return original.apply(this, args);
+        const handler = args[last];
+        if (isCallable(handler) && isToolsCall(args[0]))
+          args[last] = wrapToolHandler(handler);
+        const result: unknown = Reflect.apply(original, this, args);
+        return result;
       };
       patched.push(spec);
     } catch {

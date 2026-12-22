@@ -3,10 +3,12 @@
 // no-ingress worker), fhir_resources (jsonb cache), sync_runs.
 // pg is an optional peer dependency; only its types are imported here.
 import type pg from "pg";
+import { z } from "zod";
 
 import type { createSealer } from "../crypto.js";
 import { SmartHttpError, sleep } from "./http.js";
 import { defaultLogger, type SmartLogger } from "./log.js";
+import { jsonObject, nullableString, queryRows } from "./rows.js";
 
 export type Queryable = Pick<pg.Pool, "query" | "connect">;
 export type Sealer = ReturnType<typeof createSealer>;
@@ -125,18 +127,29 @@ export interface PendingAuth {
   metadata: Record<string, unknown>;
 }
 
-function rowToPending(r: Record<string, unknown>): PendingAuth {
-  return {
-    state: r.state as string,
-    connectionId: r.connection_id as string,
-    fhirBaseUrl: r.fhir_base_url as string,
-    redirectUri: r.redirect_uri as string,
-    codeVerifier: r.code_verifier as string,
-    code: (r.code as string | null) ?? null,
-    error: (r.error as string | null) ?? null,
-    metadata: (r.metadata as Record<string, unknown> | null) ?? {},
-  };
-}
+const pendingRowSchema = z
+  .object({
+    state: z.string(),
+    connection_id: z.string(),
+    fhir_base_url: z.string(),
+    redirect_uri: z.string(),
+    code_verifier: z.string(),
+    code: nullableString,
+    error: nullableString,
+    metadata: jsonObject.nullish().transform((v) => v ?? {}),
+  })
+  .transform((r): PendingAuth => ({
+    state: r.state,
+    connectionId: r.connection_id,
+    fhirBaseUrl: r.fhir_base_url,
+    redirectUri: r.redirect_uri,
+    codeVerifier: r.code_verifier,
+    code: r.code,
+    error: r.error,
+    metadata: r.metadata,
+  }));
+
+const idRowSchema = z.object({ id: z.string() });
 
 export function createPendingAuthStore(pool: Queryable, prefix = "") {
   const t = smartTableNames(prefix);
@@ -171,16 +184,19 @@ export function createPendingAuthStore(pool: Queryable, prefix = "") {
       state: string,
       result: { code?: string; error?: string },
     ): Promise<string | null> {
-      const { rows } = await pool.query(
+      const rows = await queryRows(
+        pool,
+        z.object({ connection_id: z.string() }),
         `UPDATE ${t.pendingAuth}
             SET code = $2, error = $3, completed_at = now()
           WHERE state = $1 AND completed_at IS NULL AND expires_at > now()
           RETURNING connection_id`,
         [state, result.code ?? null, result.error ?? null],
       );
-      if (rows.length === 0) return null;
+      const [row] = rows;
+      if (row === undefined) return null;
       await pool.query(`SELECT pg_notify($1, '')`, [PENDING_AUTH_CHANNEL]);
-      return rows[0].connection_id as string;
+      return row.connection_id;
     },
 
     /**
@@ -200,7 +216,9 @@ export function createPendingAuthStore(pool: Queryable, prefix = "") {
       for (;;) {
         // Claim-and-delete in one statement: SKIP LOCKED keeps two workers
         // off the same row, and the single-use code is gone once claimed.
-        const { rows } = await pool.query(
+        const [pending] = await queryRows(
+          pool,
+          pendingRowSchema,
           `DELETE FROM ${t.pendingAuth}
             WHERE state = (
               SELECT state FROM ${t.pendingAuth}
@@ -210,10 +228,8 @@ export function createPendingAuthStore(pool: Queryable, prefix = "") {
                FOR UPDATE SKIP LOCKED)
             RETURNING *`,
         );
-        const row = rows[0];
-        if (!row) return handled;
+        if (pending === undefined) return handled;
         handled++;
-        const pending = rowToPending(row);
         try {
           await handle(pending);
         } catch (error) {
@@ -331,28 +347,32 @@ export function createSyncRequests(pool: Queryable, prefix = "") {
   return {
     /** `connectionId` null = every active connection. Returns ids marked. */
     async request(connectionId: string | null): Promise<string[]> {
-      const { rows } = await pool.query(
+      const rows = await queryRows(
+        pool,
+        idRowSchema,
         `UPDATE ${t.connections}
             SET metadata = metadata || jsonb_build_object('sync_requested_at', now())
           WHERE status = 'active' AND ($1::text IS NULL OR id = $1)
           RETURNING id`,
         [connectionId],
       );
-      if (rows.length) {
+      if (rows.length > 0) {
         await pool.query(`SELECT pg_notify($1, '')`, [SYNC_REQUEST_CHANNEL]);
       }
-      return rows.map((r) => r.id as string);
+      return rows.map((r) => r.id);
     },
 
     /** Worker: ids with a pending request; clears the marks. */
     async claim(): Promise<string[]> {
-      const { rows } = await pool.query(
+      const rows = await queryRows(
+        pool,
+        idRowSchema,
         `UPDATE ${t.connections}
             SET metadata = metadata - 'sync_requested_at'
           WHERE metadata ? 'sync_requested_at'
           RETURNING id`,
       );
-      return rows.map((r) => r.id as string);
+      return rows.map((r) => r.id);
     },
   };
 }

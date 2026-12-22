@@ -1,3 +1,9 @@
+import { z } from "zod";
+
+import { hasText } from "./text.js";
+
+const resendErrorSchema = z.object({ message: z.string() });
+
 export interface EmailMessage {
   to: string;
   subject: string;
@@ -34,15 +40,14 @@ async function postResend(
       signal: AbortSignal.timeout(15_000),
     });
     if (response.ok) return { ok: true };
-    const detail = (await response.json().catch(() => null)) as {
-      message?: unknown;
-    } | null;
+    const detail = resendErrorSchema.safeParse(
+      await response.json().catch(() => null),
+    );
     return {
       ok: false,
-      error:
-        typeof detail?.message === "string"
-          ? detail.message
-          : `Resend responded ${response.status}`,
+      error: detail.success
+        ? detail.data.message
+        : `Resend responded ${response.status}`,
     };
   } catch (error) {
     return {
@@ -72,13 +77,14 @@ export function createEmailSender(
       );
       return { ok: true };
     }
-    if (!options.apiKey) return { ok: false, error: "RESEND_API_KEY not set" };
+    if (!hasText(options.apiKey))
+      return { ok: false, error: "RESEND_API_KEY not set" };
     return postResend(send, options.apiKey, {
       from: options.from,
       to: message.to,
       subject: message.subject,
       text: message.text,
-      ...(message.html ? { html: message.html } : {}),
+      ...(hasText(message.html) ? { html: message.html } : {}),
     });
   };
 }

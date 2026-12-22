@@ -1,5 +1,7 @@
 import { basename } from "node:path";
 
+import { hasText } from "../text.js";
+
 type Env = Record<string, string | undefined>;
 
 /** Telemetry is on only when an OTLP endpoint is configured (any signal). Everything else is a no-op. */
@@ -40,7 +42,7 @@ export function exporterHosts(env: Env = process.env): string[] {
   ];
   const hosts: string[] = [];
   for (const url of urls) {
-    if (!url) continue;
+    if (!hasText(url)) continue;
     try {
       hosts.push(new URL(url).hostname);
     } catch {
@@ -50,8 +52,20 @@ export function exporterHosts(env: Env = process.env): string[] {
   return hosts;
 }
 
+/** The Bun runtime's version when running under Bun, else undefined. */
+function bunVersion(): string | undefined {
+  const bun: unknown = Reflect.get(globalThis, "Bun");
+  if (typeof bun !== "object" || bun === null) return undefined;
+  const version: unknown = Reflect.get(bun, "version");
+  return typeof version === "string" ? version : undefined;
+}
+
+function isBun(): boolean {
+  return typeof Reflect.get(globalThis, "Bun") === "object";
+}
+
 function runtimeName(): "bun" | "nodejs" {
-  return (globalThis as { Bun?: unknown }).Bun ? "bun" : "nodejs";
+  return isBun() ? "bun" : "nodejs";
 }
 
 function serviceName(env: Env, fallbackName: string | undefined): string {
@@ -98,14 +112,12 @@ export function resourceAttributes(
     "deployment.environment": environment,
     "deployment.environment.name": environment,
     "process.runtime.name": runtimeName(),
-    "process.runtime.version":
-      (globalThis as { Bun?: { version?: string } }).Bun?.version ??
-      process.versions.node,
+    "process.runtime.version": bunVersion() ?? process.versions.node,
   };
   const sha = env.RAILWAY_GIT_COMMIT_SHA ?? env.GIT_SHA ?? env.SOURCE_COMMIT;
-  if (sha) attrs["service.version"] = sha;
+  if (hasText(sha)) attrs["service.version"] = sha;
   const instance = env.RAILWAY_REPLICA_ID ?? env.RAILWAY_DEPLOYMENT_ID;
-  if (instance) attrs["service.instance.id"] = instance;
+  if (hasText(instance)) attrs["service.instance.id"] = instance;
   Object.assign(attrs, railwayIds(env));
   return attrs;
 }

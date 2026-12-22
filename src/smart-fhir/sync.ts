@@ -1,10 +1,12 @@
+import { hasText } from "../text.js";
 import { extractDocumentText } from "./documents.js";
 import type { FhirClient } from "./fhir.js";
 import { resourceDate } from "./format.js";
 import { SmartHttpError } from "./http.js";
 import { defaultLogger, type SmartLogger } from "./log.js";
 import type { ResourceCache } from "./resource-cache.js";
-import type { FhirResource, Reference } from "./types.js";
+import { field, referenceSchema } from "./schemas.js";
+import type { FhirResource } from "./types.js";
 
 export interface SyncSearch {
   type: string;
@@ -112,12 +114,12 @@ async function storeBatch(run: SyncRun, batch: FhirResource[]): Promise<void> {
 
 /** Collects medication references and documents worth a follow-up fetch. */
 function noteResource(run: SyncRun, r: FhirResource): void {
-  const ref = (r.medicationReference as Reference | undefined)?.reference;
-  if (ref && !ref.startsWith("#")) {
+  const ref = field(r, "medicationReference", referenceSchema)?.reference;
+  if (hasText(ref) && !ref.startsWith("#")) {
     const medication = /(Medication\/[^/]+)$/.exec(ref)?.[1];
     if (medication !== undefined) run.medicationRefs.add(medication);
   }
-  if (r.resourceType === "Medication" && r.id)
+  if (r.resourceType === "Medication" && hasText(r.id))
     run.seenMedications.add(`Medication/${r.id}`);
   if (
     r.resourceType === "DocumentReference" ||

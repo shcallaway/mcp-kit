@@ -1,13 +1,8 @@
 // Postgres helpers. Import from "@shcallaway/mcp-kit/db"; pg is an optional
 // peer dependency, so the root entry point never loads it.
-import pg from "pg";
+import { Pool, type PoolConfig } from "pg";
 
-// pg is CommonJS: take the constructor from the default export, which works on
-// every pg 8.x (named ESM exports only exist in newer releases).
-// oxlint-disable-next-line import/no-named-as-default-member -- pg's peer range includes 8.x releases without ESM named exports
-const { Pool } = pg;
-
-export interface PgPoolOptions extends pg.PoolConfig {
+export interface PgPoolOptions extends PoolConfig {
   /** Log scope for idle-client errors, e.g. "db". */
   label?: string;
 }
@@ -21,7 +16,7 @@ export interface PgPoolOptions extends pg.PoolConfig {
 export function createPgPool(
   connectionString: string | undefined,
   options: PgPoolOptions = {},
-): pg.Pool {
+): Pool {
   const { label = "db", ...config } = options;
   const pool = new Pool({
     connectionString,
@@ -46,7 +41,7 @@ export function createPgPool(
  * as-is; a string lock is hashed with Postgres hashtext().
  */
 export async function withAdvisoryLock<T>(
-  pool: pg.Pool,
+  pool: Pool,
   lock: number | string,
   fn: () => Promise<T>,
 ): Promise<T> {

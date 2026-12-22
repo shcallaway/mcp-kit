@@ -1,4 +1,8 @@
+import { z } from "zod";
+
+import { hasText } from "../text.js";
 import type { FhirClient } from "./fhir.js";
+import { field } from "./schemas.js";
 import type { FhirResource } from "./types.js";
 
 const ENTITIES: Record<string, string> = {
@@ -87,12 +91,18 @@ export function attachmentToText(
   return null;
 }
 
-interface Attachment {
-  contentType?: string;
-  data?: string;
-  url?: string;
-  title?: string;
-}
+const attachmentSchema = z.object({
+  contentType: z.string().optional(),
+  data: z.string().optional(),
+  url: z.string().optional(),
+  title: z.string().optional(),
+});
+type Attachment = z.infer<typeof attachmentSchema>;
+
+const documentContentSchema = z.array(
+  z.object({ attachment: attachmentSchema.optional() }),
+);
+const attachmentListSchema = z.array(attachmentSchema);
 
 const PREFERRED = [
   "text/plain",
@@ -123,18 +133,18 @@ export async function extractDocumentText(
 ): Promise<{ text: string; contentType: string } | null> {
   const attachments: Attachment[] =
     resource.resourceType === "DocumentReference"
-      ? (((resource.content as { attachment?: Attachment }[] | undefined) ?? [])
-          .map((c) => c.attachment)
-          .filter(Boolean) as Attachment[])
-      : ((resource.presentedForm as Attachment[] | undefined) ?? []);
+      ? (field(resource, "content", documentContentSchema) ?? []).flatMap((c) =>
+          c.attachment === undefined ? [] : [c.attachment],
+        )
+      : (field(resource, "presentedForm", attachmentListSchema) ?? []);
   const sorted = attachments.toSorted((a, b) => rank(a) - rank(b));
   const maxBytes = options.maxBytes ?? 5_000_000;
   for (const att of sorted) {
     let contentType = att.contentType ?? "";
     let data: Buffer | null = null;
-    if (att.data) {
+    if (hasText(att.data)) {
       data = Buffer.from(att.data, "base64");
-    } else if (att.url) {
+    } else if (hasText(att.url)) {
       try {
         const bin = await client.binary(att.url);
         data = bin.data;
@@ -145,7 +155,7 @@ export async function extractDocumentText(
     }
     if (!data || data.length > maxBytes) continue;
     const text = attachmentToText(contentType, data);
-    if (text) return { text, contentType };
+    if (text !== null && text !== "") return { text, contentType };
   }
   return null;
 }

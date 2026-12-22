@@ -1,3 +1,6 @@
+import { z } from "zod";
+
+import { hasText } from "../text.js";
 import { type FetchLike, SmartHttpError, safePath } from "./http.js";
 import {
   type ClientKey,
@@ -6,6 +9,8 @@ import {
   type JwsAlg,
 } from "./keys.js";
 import type { SmartConfiguration, SmartTokenSet } from "./types.js";
+
+const jwtPayloadSchema = z.record(z.string(), z.unknown());
 
 export type ClientAuthMethod =
   | "private_key_jwt"
@@ -36,7 +41,7 @@ export function chooseAuthMethod(
   const supported = config.token_endpoint_auth_methods_supported;
   const allows = (m: string) => !supported || supported.includes(m);
   if (client.key && allows("private_key_jwt")) return "private_key_jwt";
-  if (client.clientSecret) {
+  if (hasText(client.clientSecret)) {
     if (allows("client_secret_basic")) return "client_secret_basic";
     if (allows("client_secret_post")) return "client_secret_post";
   }
@@ -46,26 +51,30 @@ export function chooseAuthMethod(
 
 function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
   const part = jwt.split(".")[1];
-  if (!part) return null;
+  if (!hasText(part)) return null;
   try {
-    return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+    const parsed = jwtPayloadSchema.safeParse(
+      JSON.parse(Buffer.from(part, "base64url").toString("utf8")),
+    );
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 }
 
-interface RawTokenResponse {
-  access_token?: string;
-  token_type?: string;
-  expires_in?: number | string;
-  refresh_token?: string;
-  refresh_token_expires_in?: number | string;
-  scope?: string;
-  patient?: string;
-  encounter?: string;
-  id_token?: string;
-  error?: string;
-}
+const rawTokenResponseSchema = z.object({
+  access_token: z.string().optional(),
+  token_type: z.string().optional(),
+  expires_in: z.union([z.number(), z.string()]).optional(),
+  refresh_token: z.string().optional(),
+  refresh_token_expires_in: z.union([z.number(), z.string()]).optional(),
+  scope: z.string().optional(),
+  patient: z.string().optional(),
+  encounter: z.string().optional(),
+  id_token: z.string().optional(),
+  error: z.string().optional(),
+});
+type RawTokenResponse = z.infer<typeof rawTokenResponseSchema>;
 
 const toNumber = (v: number | string | undefined) =>
   v === undefined || v === "" ? null : Number(v);
@@ -78,7 +87,7 @@ function refreshExpiresAt(
 ): number | null {
   const refreshIn = toNumber(raw.refresh_token_expires_in);
   if (refreshIn !== null) return now + refreshIn * 1000;
-  if (raw.refresh_token) return null;
+  if (hasText(raw.refresh_token)) return null;
   return previous?.refreshExpiresAt ?? null;
 }
 
@@ -100,7 +109,7 @@ function fhirUserOf(
   raw: RawTokenResponse,
   previous: SmartTokenSet | null | undefined,
 ): string | null {
-  const claims = raw.id_token ? decodeJwtPayload(raw.id_token) : null;
+  const claims = hasText(raw.id_token) ? decodeJwtPayload(raw.id_token) : null;
   return (
     (typeof claims?.fhirUser === "string" ? claims.fhirUser : null) ??
     previous?.fhirUser ??
@@ -120,7 +129,7 @@ export function normalizeTokenResponse(
   previous?: SmartTokenSet | null,
   now = Date.now(),
 ): SmartTokenSet {
-  if (!raw.access_token) {
+  if (!hasText(raw.access_token)) {
     throw new SmartHttpError("Token response has no access_token", 502);
   }
   const expiresIn = toNumber(raw.expires_in);
@@ -188,11 +197,12 @@ async function tokenRequest(
   });
   let json: RawTokenResponse = {};
   try {
-    json = (await res.json()) as RawTokenResponse;
+    const parsed = rawTokenResponseSchema.safeParse(await res.json());
+    if (parsed.success) json = parsed.data;
   } catch {
     // non-JSON error page
   }
-  if (!res.ok || json.error) {
+  if (!res.ok || hasText(json.error)) {
     // Only the OAuth error code: descriptions can echo request values.
     throw new SmartHttpError(
       `Token request to ${safePath(config.token_endpoint)} failed: ${res.status} ${json.error ?? ""}`.trim(),
@@ -240,14 +250,14 @@ export async function refreshTokens(options: {
   scope?: string;
   fetch?: FetchLike;
 }): Promise<SmartTokenSet> {
-  if (!options.tokens.refreshToken) {
+  if (!hasText(options.tokens.refreshToken)) {
     throw new SmartHttpError("No refresh token; reconnect required", 401);
   }
   const params: Record<string, string> = {
     grant_type: "refresh_token",
     refresh_token: options.tokens.refreshToken,
   };
-  if (options.scope) params.scope = options.scope;
+  if (hasText(options.scope)) params.scope = options.scope;
   const raw = await tokenRequest(
     options.config,
     options.client,
@@ -260,7 +270,7 @@ export async function refreshTokens(options: {
 /** True when the refresh token is gone or past its known expiry. */
 export function needsReconnect(tokens: SmartTokenSet, now = Date.now()) {
   return (
-    !tokens.refreshToken ||
+    !hasText(tokens.refreshToken) ||
     (tokens.refreshExpiresAt !== null && tokens.refreshExpiresAt <= now)
   );
 }
