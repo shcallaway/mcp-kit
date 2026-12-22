@@ -15,7 +15,7 @@ jobs:
   ci:
     uses: shcallaway/mcp-kit/.github/workflows/mcp-server-ci.yml@<full-sha> # v0
     with:
-      runtime: node # or bun (then also set an explicit bun-version)
+      runtime: node # or bun (Bun version: packageManager, else .bun-version, else latest 1.x)
       node-version-file: .node-version
       # gui-ui: true # only for repositories with the GUI build/check scripts
       audit: npm audit --omit=dev --audit-level=high # bun: bun audit --audit-level=high
