@@ -159,7 +159,6 @@ jobs:
 
       - name: Build and verify the GUI setup page
         if: inputs.gui-ui
-        env:
         run: |
           npm ci --prefix ui
           npm run build --prefix ui
