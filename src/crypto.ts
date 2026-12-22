@@ -1,5 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
+import { hasText } from "./text.js";
+
 /**
  * AES-256-GCM with a base64 32-byte key. Output: base64(iv||ct||tag), or
  * "v2." + the same when an AAD context is given. Format used by the bun
@@ -14,25 +16,25 @@ export function createSealer(keyBase64: string, keyName = "ENCRYPTION_KEY") {
     seal(plaintext: string, context?: string): string {
       const iv = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", key, iv);
-      if (context) cipher.setAAD(Buffer.from(context));
+      if (hasText(context)) cipher.setAAD(Buffer.from(context));
       const enc = Buffer.concat([
         cipher.update(plaintext, "utf8"),
         cipher.final(),
       ]);
       return (
-        (context ? "v2." : "") +
+        (hasText(context) ? "v2." : "") +
         Buffer.concat([iv, enc, cipher.getAuthTag()]).toString("base64")
       );
     },
     open(sealed: string, context?: string): string {
-      if (Boolean(context) !== sealed.startsWith("v2."))
+      if (hasText(context) !== sealed.startsWith("v2."))
         throw new Error("Credential context mismatch");
-      const raw = Buffer.from(context ? sealed.slice(3) : sealed, "base64");
+      const raw = Buffer.from(hasText(context) ? sealed.slice(3) : sealed, "base64");
       const iv = raw.subarray(0, 12);
       const tag = raw.subarray(raw.length - 16);
       const enc = raw.subarray(12, raw.length - 16);
       const decipher = createDecipheriv("aes-256-gcm", key, iv);
-      if (context) decipher.setAAD(Buffer.from(context));
+      if (hasText(context)) decipher.setAAD(Buffer.from(context));
       decipher.setAuthTag(tag);
       return Buffer.concat([decipher.update(enc), decipher.final()]).toString(
         "utf8",
@@ -82,7 +84,9 @@ export class ConnectionCipher {
     const parts = encrypted.split(".");
     if (parts.length !== 4 || parts[0] !== "v1")
       throw new Error("Invalid encrypted connection");
-    const [, nonce, tag, data] = parts as [string, string, string, string];
+    const [, nonce, tag, data] = parts;
+    if (nonce === undefined || tag === undefined || data === undefined)
+      throw new Error("Invalid encrypted connection");
     const decipher = createDecipheriv(
       "aes-256-gcm",
       this.key,

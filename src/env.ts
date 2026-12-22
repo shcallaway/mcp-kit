@@ -1,11 +1,12 @@
 import { resendMagicLinkSender } from "./email.js";
+import { hasText } from "./text.js";
 import type { AuthConfig, SherwoodAuthConfig } from "./types.js";
 
 type Env = Record<string, string | undefined>;
 
 /** False for unset values and obvious placeholders (PLACEHOLDER_*, etc.). */
 export const isConfigured = (value?: string): value is string =>
-  Boolean(value && !/placeholder|replace_me|your_/i.test(value));
+  hasText(value) && !/placeholder|replace_me|your_/i.test(value);
 
 /** Comma-separated env list, trimmed, empties dropped. */
 export const parseList = (value?: string): string[] =>
@@ -58,7 +59,7 @@ export function portalAuthConfigFromEnv(
   }
   const sherwood = sherwoodAuthConfigFromEnv(env);
   if (sherwood) config.sherwood = sherwood;
-  if (isConfigured(env.RESEND_API_KEY) && env.AUTH_EMAIL_FROM) {
+  if (isConfigured(env.RESEND_API_KEY) && hasText(env.AUTH_EMAIL_FROM)) {
     config.sendMagicLink = resendMagicLinkSender({
       apiKey: env.RESEND_API_KEY,
       from: env.AUTH_EMAIL_FROM,
@@ -83,6 +84,6 @@ export function sherwoodAuthConfigFromEnv(
   return {
     clientId,
     clientSecret,
-    ...(env.SHERWOOD_AUTH_ISSUER ? { issuer: env.SHERWOOD_AUTH_ISSUER } : {}),
+    ...(hasText(env.SHERWOOD_AUTH_ISSUER) ? { issuer: env.SHERWOOD_AUTH_ISSUER } : {}),
   };
 }

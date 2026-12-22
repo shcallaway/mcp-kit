@@ -31,6 +31,7 @@
  * `/%6Dcp`, `/MCP`, `/x/../mcp` and `//mcp` are all blocked too.
  * The same middleware applies both modes, so one `app.use` covers either.
  */
+import { hasText } from "./text.js";
 
 export interface PublicSurface {
   /** Exact lower-case host names. */
@@ -51,7 +52,7 @@ const splitList = (value: string | undefined): string[] =>
 
 /** Lower-cases a Host header value and drops the port and a trailing dot. */
 export function normalizeHost(host: string | undefined): string {
-  if (!host) return "";
+  if (!hasText(host)) return "";
   let value = host.trim().toLowerCase();
   if (value.startsWith("[")) {
     const end = value.indexOf("]");
