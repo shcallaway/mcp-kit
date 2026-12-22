@@ -14,24 +14,9 @@ an actual published version for `X.Y.Z`:
 npm install https://github.com/shcallaway/mcp-kit/releases/download/vX.Y.Z/shcallaway-mcp-kit-X.Y.Z.tgz
 ```
 
-No GitHub registry configuration is needed for this route. Pin the version and
+This is the only way to install mcp-kit: no `.npmrc`, registry or token. Pin the exact URL and
 commit the resulting lockfile. Only assets hosted on the public repository are
 anonymous; a release on a private repository still requires credentials.
-
-### From GitHub Packages
-
-For registry-based semver installs, add this to `.npmrc` and supply the token
-via the environment (do not commit it):
-
-```ini
-@shcallaway:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
-```
-
-Run `npm install @shcallaway/mcp-kit`. Local installs require GitHub Packages
-read access and a classic PAT with `read:packages`. In Actions, use a caller
-`GITHUB_TOKEN` with `packages: read` when the repository has package access.
-Existing projects using `GH_PACKAGES_TOKEN` in `.npmrc` can keep that name.
 
 ## Modules
 
@@ -138,11 +123,9 @@ jobs:
   ci:
     permissions:
       contents: read
-      packages: read
     uses: shcallaway/mcp-kit/.github/workflows/mcp-server-ci.yml@<full-commit-sha>
     with:
       runtime: node
-      github-packages: false
       build: npm run build
 ```
 
@@ -150,18 +133,9 @@ This runs `npm ci`, lint and typecheck by default (set `lint: ""` and
 `typecheck: ""` when the repo calls `shcallaway/lint`'s `checks.yml` instead,
 so they do not run twice); `runtime: bun` switches to
 Bun and a frozen install. The caller can set `install`, `audit`, `build`, optional
-Postgres and `gui-ui` inputs. Use `github-packages: false` for public tarballs
-or public dependencies: the workflow won't write registry auth or forward a
-package token to install/GUI steps. The called job requests `packages: read`
-for compatibility, so the caller should grant it even in token-free mode.
-
-For GitHub Packages, omit `github-packages` (defaults to `true`). Install and
-GUI steps use the caller token (`NODE_AUTH_TOKEN` and `GH_PACKAGES_TOKEN`).
-When that repo lacks package read access, pass a repo secret under the named
-`packages-token` mapping. For fork PRs without secrets, use the public package
-assets instead; don't grant secrets to untrusted checkouts. See
-[templates/dependabot.yml](../templates/dependabot.yml) for separate registry auth
-for dependency updates.
+Postgres and `gui-ui` inputs. Dependencies install from the public release tarball URLs in
+`package.json`, so the workflow writes no registry auth and the caller grants only
+`contents: read`. Dependabot needs no registry secret either; update the pinned release URLs explicitly.
 
 For Railway, `bundle` can build a self-contained deploy tree. CI can Docker-build
 it and upload it on default-branch pushes. Use the separate

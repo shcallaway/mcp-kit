@@ -21,7 +21,7 @@ npm install https://github.com/shcallaway/mcp-kit/releases/download/v0.10.1/shca
 npm install https://github.com/shcallaway/mcp-kit/releases/download/v0.10.1/shcallaway-mcp-kit-0.10.1.tgz
 ```
 
-The runtime supports Node.js 22 or later, or Bun. For GitHub Packages, see the [registry setup](docs/reference.md#from-github-packages) in the reference.
+The runtime supports Node.js 22 or later, or Bun. Install it from the public release tarball (see the [reference](docs/reference.md)); there is no registry.
 
 ## Usage
 

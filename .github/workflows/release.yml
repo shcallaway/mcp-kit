@@ -1,7 +1,8 @@
-# Push a tag vX.Y.Z (matching package.json) to publish @shcallaway/mcp-kit to
-# GitHub Packages and attach the tarball to a GitHub release. Servers install
-# it from GitHub Packages (see README); Railway builds get it via CI-published
-# railway-bundle branches, never a registry token.
+# Push a tag vX.Y.Z (matching package.json) to release @shcallaway/mcp-kit: a
+# GitHub release with the npm-packed tarball and the telemetry single-file build.
+# Servers pin the tarball URL (see README); Railway builds get it via CI-published
+# railway-bundle branches, never a registry token. The two container images
+# (tailnet-redirect, tailnet-sidecar) go to GHCR; they are not npm packages.
 name: Release
 
 on:
@@ -62,53 +63,25 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
+    # The one release method (see the lint README, Releasing): check, build, npm pack,
+    # and the GitHub Release with the tarball plus the single-file telemetry build
+    # (written by `npm run build`, which prepack runs).
+    uses: shcallaway/lint/.github/workflows/package-release.yml@3f6c5c266b7f8781ff63f43542604fb0d00816d1 # v0.3.0
     permissions:
       contents: write
-      packages: write
+    with:
+      node-version-file: .node-version
+      extra-assets: dist/standalone/mcp-kit-telemetry.mjs
+
+  major-tag:
+    name: Move the major tag (v0, v1, ...) used by reusable workflow callers
+    needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          registry-url: https://npm.pkg.github.com
-          scope: "@shcallaway"
-      - run: npm ci
-      - name: Check tag matches package.json
-        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
-      - run: npm run lint
-      - run: npm run typecheck
-      - name: Pack the release artifact
-        id: pack
-        run: |
-          # Build first (stdout to stderr) so lifecycle output cannot corrupt the --json result.
-          npm run build >&2
-          asset=$(npm pack --ignore-scripts --json | jq -er '.[0].filename')
-          echo "asset=$asset" >> "$GITHUB_OUTPUT"
-      - name: Publish the same tarball to GitHub Packages
-        run: npm publish "./$ASSET"
-        env:
-          ASSET: ${{ steps.pack.outputs.asset }}
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Single-file telemetry build, after publish because prepack wipes dist
-        run: npm run build:standalone
-      - name: GitHub release with the tarball
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ASSET: ${{ steps.pack.outputs.asset }}
-        run: |
-          version=${GITHUB_REF_NAME#v}
-          notes=$(mktemp)
-          awk -v header="## $version" '
-            $0 == header { found=1; next }
-            /^## / && found { exit }
-            found { print }
-          ' CHANGELOG.md > "$notes"
-          args=(--generate-notes)
-          if grep -q '[^[:space:]]' "$notes"; then args=(--notes-file "$notes"); fi
-          gh release create "$GITHUB_REF_NAME" "$ASSET" dist/standalone/mcp-kit-telemetry.mjs \
-            --verify-tag --title "$GITHUB_REF_NAME" "${args[@]}"
-      - name: Move the major tag (v0, v1, ...) used by reusable workflow callers
+      - name: Move the major tag
         run: |
           major="${GITHUB_REF_NAME%%.*}"
           git tag -f "$major"
