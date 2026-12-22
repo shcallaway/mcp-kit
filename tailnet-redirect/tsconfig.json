@@ -1,5 +1,5 @@
 {
-  "extends": "@shcallaway/lint/tsconfig/base.json",
+  "extends": "@shcallaway/lint/tsconfig/bun.json",
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "Bundler",

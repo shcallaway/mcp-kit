@@ -3,7 +3,7 @@
 // type reads as absent instead of leaking an unchecked value downstream.
 import { z } from "zod";
 
-export const codingSchema = z.object({
+const codingSchema = z.object({
   system: z.string().optional(),
   code: z.string().optional(),
   display: z.string().optional(),
