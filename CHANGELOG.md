@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.12.0
+
+- One release method: a `v<version>` tag runs the shared `package-release.yml` from
+  `shcallaway/lint` (check, build, `npm pack`) and attaches
+  `shcallaway-mcp-kit-<version>.tgz` and `mcp-kit-telemetry.mjs` to the GitHub
+  Release. Nothing is published to GitHub Packages or npm any more (older versions stay
+  there); `publishConfig` is removed. Install by pinning the release tarball URL.
+- `mcp-server-ci.yml`: remove the `github-packages` input, the `packages-token`
+  secret, the registry `.npmrc` step and `packages: read`. Callers that passed them must drop them.
+- Dependabot template: no registry block.
+
 ## 0.11.0
 
 - Export the single-file telemetry build as `@shcallaway/mcp-kit/telemetry/standalone`

@@ -4,27 +4,16 @@
 # grouped PR per ecosystem per week; majors stay separate so breaking changes
 # (e.g. zod 3 -> 4) are reviewed alone.
 #
-# This example is for GitHub Packages consumers. For public release tarballs or
-# npm-only installs, remove the top-level registries block and registries entry
-# below. Update pinned release URLs explicitly.
-# For registry installs, create a Dependabot secret GH_PACKAGES_TOKEN with
-# read:packages access to the packages you use. Dependabot cannot use the
-# workflow's GITHUB_TOKEN. Example for a repository you administer:
-#   gh secret set GH_PACKAGES_TOKEN --app dependabot -R OWNER/REPO
+# @shcallaway/* packages are public release tarball URLs: no registry auth, no
+# Dependabot secret. Update the pinned release URLs explicitly.
 #
 # If private registry resolution fails in bun updates, separate deployment
 # from Dependabot by deploying a CI-published Railway bundle instead of using
 # Railway's Wait for CI on main.
 version: 2
-registries:
-  github-packages:
-    type: npm-registry
-    url: https://npm.pkg.github.com
-    token: ${{ secrets.GH_PACKAGES_TOKEN }}
 updates:
   - package-ecosystem: npm # or: bun
     directory: /
-    registries: [github-packages]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
