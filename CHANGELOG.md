@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
+- `mcp-server-ci.yml`: remove the `bun-version` input (breaking for callers that pass it). The Bun
+  version is read from the repo: `packageManager` in `package.json`, else `.bun-version`, else the
+  latest stable 1.x.
 - Lint zero: no inline lint suppressions and no tier C baselines. Rows and API
   payloads in `smart-fhir`, `auth` and `email` are parsed with zod at the boundary,
   so `zod` is now a runtime dependency (the standalone telemetry build does not use it).

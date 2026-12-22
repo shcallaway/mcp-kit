@@ -3,9 +3,13 @@
 #   jobs:
 #     ci:
 #       uses: shcallaway/mcp-kit/.github/workflows/mcp-server-ci.yml@<full-sha> # v0
-#       with: { runtime: bun, bun-version: 1.3.14, audit: bun audit --audit-level=high }
+#       with: { runtime: bun, audit: bun audit --audit-level=high }
 #
 # The caller must grant `permissions: { contents: read }`.
+#
+# Bun version (runtime: bun): never an input. It is read from the repo:
+# `packageManager` ("bun@1.4.5") in package.json, else `.bun-version`, else the
+# latest stable 1.x. A repo that needs a different Bun changes that file.
 # Steps whose input is an empty string are skipped.
 #
 # No registry auth: @shcallaway/* packages (mcp-kit, gui, lint) install from the
@@ -33,9 +37,6 @@ on:
         description: "e.g. .node-version (takes precedence over node-version)"
         type: string
         default: ""
-      bun-version:
-        type: string
-        default: "1.3.14"
       install:
         description: "Install command (default: npm ci / bun install --frozen-lockfile)"
         type: string
@@ -132,10 +133,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Resolve the Bun version from the repo
+        id: bun
+        if: inputs.runtime == 'bun'
+        run: |
+          set -euo pipefail
+          v=""
+          if [ -f package.json ]; then
+            pm=$(jq -r '.packageManager // empty' package.json)
+            case "$pm" in bun@*) v="${pm#bun@}"; v="${v%%+*}" ;; esac
+          fi
+          if [ -z "$v" ] && [ -f .bun-version ]; then
+            v=$(tr -d '[:space:]' < .bun-version); v="${v#v}"
+          fi
+          if [ -z "$v" ]; then
+            v=$(git ls-remote --tags --refs https://github.com/oven-sh/bun 'refs/tags/bun-v1.*' \
+              | sed 's|.*refs/tags/bun-v||' | grep -E '^1\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          fi
+          test -n "$v"
+          echo "Bun $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: inputs.runtime == 'bun'
         with:
-          bun-version: ${{ inputs.bun-version }}
+          bun-version: ${{ steps.bun.outputs.version }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
