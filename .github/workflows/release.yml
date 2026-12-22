@@ -66,7 +66,7 @@ jobs:
     # The one release method (see the lint README, Releasing): check, build, npm pack,
     # and the GitHub Release with the tarball plus the single-file telemetry build
     # (written by `npm run build`, which prepack runs).
-    uses: shcallaway/lint/.github/workflows/package-release.yml@387f5b2c6db1f0fab28f1c06551cb8a17878a8a0 # v0.3.2
+    uses: shcallaway/lint/.github/workflows/package-release.yml@8f373ac063b87130bdae224f7f8e155a5d2d4737 # v0.3.5
     permissions:
       contents: write
     with:
