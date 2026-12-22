@@ -74,7 +74,7 @@
     }
   },
   "devDependencies": {
-    "@shcallaway/lint": "https://github.com/shcallaway/lint/releases/download/v0.3.0/shcallaway-lint-0.3.0.tgz",
+    "@shcallaway/lint": "https://github.com/shcallaway/lint/releases/download/v0.1.6/shcallaway-lint-0.1.6.tgz",
     "@types/node": "^26.6.5",
     "@types/pg": "^8.15.0",
     "better-auth": "^1.7.10",

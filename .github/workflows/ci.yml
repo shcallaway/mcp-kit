@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   checks:
-    uses: shcallaway/lint/.github/workflows/checks.yml@3f6c5c266b7f8781ff63f43542604fb0d00816d1 # v0.3.0
+    uses: shcallaway/lint/.github/workflows/checks.yml@82de604b42071231c864c6f01527770d862cb480 # v0.1.6
     permissions:
       contents: read
 
