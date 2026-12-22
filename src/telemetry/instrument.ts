@@ -48,7 +48,6 @@ const SKIP_PATHS = new Set([
 ]);
 const PATCHED = Symbol.for("shcallaway.mcp-kit.telemetry.patched");
 
-// oxlint-disable-next-line typescript/no-explicit-any -- patched seams take arbitrary user functions
 type AnyFn = (...args: any[]) => any;
 
 /** Text for a log field or exception: strings as-is, objects inspected (never "[object Object]"). */
@@ -289,7 +288,6 @@ export function patchBunServe(): void {
 export function patchNodeHttpServer(): void {
   const proto = http.Server.prototype;
   if (!once(proto, "emit")) return;
-  // oxlint-disable-next-line typescript/unbound-method -- only ever invoked as original.call(this, ...), never detached
   const original = proto.emit;
   proto.emit = function (
     this: http.Server,

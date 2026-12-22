@@ -4,7 +4,6 @@ import pg from "pg";
 
 // pg is CommonJS: take the constructor from the default export, which works on
 // every pg 8.x (named ESM exports only exist in newer releases).
-// oxlint-disable-next-line import/no-named-as-default-member -- pg's peer range includes 8.x releases without ESM named exports
 const { Pool } = pg;
 
 export interface PgPoolOptions extends pg.PoolConfig {
