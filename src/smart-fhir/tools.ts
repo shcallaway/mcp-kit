@@ -2,7 +2,7 @@
 // across providers. Every server exposes the
 // same op names and output shape so an agent can fan one question out to all
 // of them. Ops read only the local cache (fhir_resources); `sync_now` is the
-// one op that asks the worker to call the provider. No MCP SDK or zod
+// one op that asks the worker to call the provider. No MCP SDK
 // dependency: servers register `inputSchema` (JSON Schema) with their own
 // MCP server and call `runHealthRecordOperation`.
 import {
@@ -42,7 +42,17 @@ import {
   str,
   validateHealthRecordArgs,
 } from "./tool-support.js";
-import type { CodeableConcept, FhirResource } from "./types.js";
+import { z } from "zod";
+
+import { hasText } from "../text.js";
+import { codeableConceptSchema, field } from "./schemas.js";
+
+const participantSchema = z.array(
+  z.object({ individual: z.object({ display: z.string().optional() }).optional() }),
+);
+const locationSchema = z.array(
+  z.object({ location: z.object({ display: z.string().optional() }).optional() }),
+);
 
 export {
   attentionReason,
@@ -62,7 +72,7 @@ const ops: HealthRecordOperation[] = [
     inputSchema: schema({ connection: P.connection }),
     async run(ctx, args) {
       const s = await scope(ctx, args);
-      const conns = s.source
+      const conns = hasText(s.source)
         ? s.connections.filter((c) => c.id === s.source)
         : s.connections;
       if (conns.length === 0) return emptyHint(ctx, s);
@@ -142,9 +152,9 @@ const ops: HealthRecordOperation[] = [
       );
       const latestVitals = new Map<string, CachedResource>();
       for (const o of obs.filter((x) => isVital(x.resource))) {
+        const code = field(o.resource, "code", codeableConceptSchema);
         const key =
-          codeLabel(o.resource.code as CodeableConcept) ||
-          codeText(o.resource.code as CodeableConcept);
+          codeLabel(code) || codeText(code);
         if (!latestVitals.has(key)) latestVitals.set(key, o);
       }
       lines.push(
@@ -337,7 +347,7 @@ const ops: HealthRecordOperation[] = [
     async run(ctx, args) {
       const loinc = str(args.loinc);
       const name = str(args.name);
-      if (!loinc && !name) throw new Error('Pass "loinc" or "name"');
+      if (!hasText(loinc) && !hasText(name)) throw new Error('Pass "loinc" or "name"');
       const { s, rows } = await listType(ctx, args, "Observation", 20000);
       const hits = rows
         .filter((r) => matchesCode(r.resource, name, loinc))
@@ -349,8 +359,9 @@ const ops: HealthRecordOperation[] = [
           `${dateOf(r.resource)}  ${observationValue(r.resource)}  — ${ref(r.resource)}`,
         ),
       );
-      const label = hits[0]
-        ? codeText(hits[0].resource.code as CodeableConcept)
+      const first = hits[0];
+      const label = first
+        ? codeText(field(first.resource, "code", codeableConceptSchema))
         : (loinc ?? name);
       return fence(
         ctx,
@@ -408,19 +419,12 @@ const ops: HealthRecordOperation[] = [
         ctx,
         `${rows.length} encounter(s)${emptyHint(ctx, s)}`,
         rows.map((r) => {
-          const e = r.resource as FhirResource & Record<string, unknown>;
-          const who = (
-            (e.participant as
-              | { individual?: { display?: string } }[]
-              | undefined) ?? []
-          )
+          const e = r.resource;
+          const who = (field(e, "participant", participantSchema) ?? [])
             .map((p) => p.individual?.display)
             .filter(Boolean)
             .join(", ");
-          const where = (
-            (e.location as { location?: { display?: string } }[] | undefined) ??
-            []
-          )
+          const where = (field(e, "location", locationSchema) ?? [])
             .map((l) => l.location?.display)
             .filter(Boolean)
             .join(", ");
@@ -459,7 +463,7 @@ const ops: HealthRecordOperation[] = [
           cite(
             s,
             r,
-            `${formatResource(r.resource)}${r.text ? ` [text ${r.text.length} chars]` : " [no text]"}`,
+            `${formatResource(r.resource)}${hasText(r.text) ? ` [text ${r.text.length} chars]` : " [no text]"}`,
           ),
         ),
       );

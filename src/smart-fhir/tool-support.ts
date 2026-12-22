@@ -1,10 +1,12 @@
 // Argument validation, scoping and formatting helpers shared by the health
 // record tool catalog (tools.ts) and its alert helpers.
 import { fenceUntrusted } from "../security.js";
+import { hasText } from "../text.js";
 import { fhirDate, resourceDate, SYSTEMS } from "./format.js";
 import type { CachedResource, ResourceCache } from "./resource-cache.js";
 import type { ConnectionInfo } from "./token-store.js";
-import type { CodeableConcept, FhirResource } from "./types.js";
+import { codeableConceptList, codeableConceptSchema, field } from "./schemas.js";
+import type { FhirResource } from "./types.js";
 
 /** What a server hands the catalog. Nothing here may expose tokens. */
 export interface HealthRecordToolContext {
@@ -175,7 +177,7 @@ export async function scope(
   const connections = await ctx.listConnections();
   const labels = new Map(connections.map((c) => [c.id, labelOf(c)]));
   const want = str(args.connection);
-  if (!want) return { source: null, labels, connections };
+  if (!hasText(want)) return { source: null, labels, connections };
   const hit = connections.find(
     (c) =>
       c.id === want || (c.label ?? "").toLowerCase() === want.toLowerCase(),
@@ -213,9 +215,10 @@ export function emptyHint(ctx: HealthRecordToolContext, s: Scope): string {
 
 function categories(r: FhirResource): string[] {
   const cats =
-    (r.category as CodeableConcept[] | CodeableConcept | undefined) ?? [];
-  const list = Array.isArray(cats) ? cats : [cats];
-  return list.flatMap((c) =>
+    field(r, "category", codeableConceptList) ??
+    field(r, "category", codeableConceptSchema.transform((c) => [c])) ??
+    [];
+  return cats.flatMap((c) =>
     (c.coding ?? []).map((x) => (x.code ?? "").toLowerCase()),
   );
 }
@@ -229,14 +232,14 @@ export function matchesCode(
   name?: string,
   loinc?: string,
 ): boolean {
-  const code = r.code as CodeableConcept | undefined;
-  if (loinc) {
+  const code = field(r, "code", codeableConceptSchema);
+  if (hasText(loinc)) {
     const hit = (code?.coding ?? []).some(
-      (c) => c.code === loinc && (!c.system || c.system === SYSTEMS.loinc),
+      (c) => c.code === loinc && (!hasText(c.system) || c.system === SYSTEMS.loinc),
     );
     if (!hit) return false;
   }
-  if (name) {
+  if (hasText(name)) {
     const hay = [code?.text, ...(code?.coding ?? []).map((c) => c.display)]
       .filter(Boolean)
       .join(" ")
@@ -247,7 +250,7 @@ export function matchesCode(
 }
 
 export function clinicalStatus(r: FhirResource): string {
-  const cs = r.clinicalStatus as CodeableConcept | undefined;
+  const cs = field(r, "clinicalStatus", codeableConceptSchema);
   return (cs?.coding?.[0]?.code ?? cs?.text ?? "").toLowerCase();
 }
 
@@ -289,7 +292,7 @@ export function attentionReason(
   if (c.status === "needs_reconnect")
     return "needs reconnect (login expired or revoked)";
   if (c.status === "error")
-    return `failing${c.lastError ? `: ${c.lastError}` : ""}`;
+    return `failing${hasText(c.lastError) ? `: ${c.lastError}` : ""}`;
   if (c.status === "pending") return "never finished connecting";
   if (c.status === "revoked") return null;
   if (c.refreshExpiresAt && c.refreshExpiresAt.getTime() < now + withinMs) {
@@ -320,7 +323,7 @@ export function connectionAlerts(
 ): string[] {
   return connections.flatMap((c) => {
     const why = attentionReason(c, options.withinMs, options.now);
-    return why
+    return hasText(why)
       ? [
           `${options.sourceName} · ${labelOf(c)}: ${why}. Reconnect: ${options.connectUrl}`,
         ]
@@ -338,10 +341,10 @@ export function describeConnection(
   const org =
     typeof c.metadata.orgName === "string" ? ` — ${c.metadata.orgName}` : "";
   return [
-    `${labelOf(c)}${org} (id ${c.id}): ${c.status}${attention ? ` ⚠ ${attention}` : ""}`,
+    `${labelOf(c)}${org} (id ${c.id}): ${c.status}${hasText(attention) ? ` ⚠ ${attention}` : ""}`,
     `  last sync: ${c.lastSyncAt?.toISOString() ?? "never"}; access token refreshed: ${c.lastRefreshedAt?.toISOString() ?? "never"}`,
     `  persistent access ends: ${c.refreshExpiresAt?.toISOString() ?? "not reported (indefinite or unknown)"}`,
-    c.lastError ? `  last error: ${c.lastError}` : "",
+    hasText(c.lastError) ? `  last error: ${c.lastError}` : "",
     `  cached: ${
       Object.entries(counts)
         .map(([k, v]) => `${k} ${v}`)
