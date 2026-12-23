@@ -12,13 +12,13 @@ $ node --input-type=module -e 'import { parseList } from "@shcallaway/mcp-kit"; 
 ```
 
 ```sh
-npm install https://github.com/shcallaway/mcp-kit/releases/download/v0.10.1/shcallaway-mcp-kit-0.10.1.tgz
+npm install https://github.com/shcallaway/mcp-kit/releases/download/v0.13.0/shcallaway-mcp-kit-0.13.0.tgz
 ```
 
 ## Install
 
 ```sh
-npm install https://github.com/shcallaway/mcp-kit/releases/download/v0.10.1/shcallaway-mcp-kit-0.10.1.tgz
+npm install https://github.com/shcallaway/mcp-kit/releases/download/v0.13.0/shcallaway-mcp-kit-0.13.0.tgz
 ```
 
 The runtime supports Node.js 22 or later, or Bun. Install it from the public release tarball (see the [reference](docs/reference.md)); there is no registry.
