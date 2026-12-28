@@ -26,6 +26,7 @@ import {
 
 import { hasText } from "../text.js";
 import {
+  boundedRoute,
   recordHttpServer,
   recordToolCall,
   recordVendorCall,
@@ -217,7 +218,6 @@ function beginServerCall(
       attributes: {
         "http.request.method": method,
         "http.route": route,
-        "url.path": route,
       },
     },
     parent,
@@ -226,6 +226,7 @@ function beginServerCall(
     ctx: trace.setSpan(parent, span),
     end(status, error) {
       span.setAttribute("http.response.status_code", status);
+      span.setAttribute("http.route", boundedRoute(route, status));
       if (error !== undefined && error !== null) {
         span.recordException(error instanceof Error ? error : asText(error));
         span.setStatus({ code: SpanStatusCode.ERROR });
