@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - Telemetry: `http.route` on server metrics and spans is bounded. Requests answered 404/405 (scanner paths) are `unmatched`, and a process emits at most 64 distinct routes (then `other`), so unknown paths no longer create one series each. The `url.path` span attribute is dropped (it duplicated the route).
 
