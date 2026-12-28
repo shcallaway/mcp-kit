@@ -93,6 +93,24 @@ export function recordToolCall(
   i.toolDuration.record(seconds, attrs);
 }
 
+/** Most distinct route values one process will emit; later new ones collapse to "other". */
+const MAX_ROUTES = 64;
+const seenRoutes = new Set<string>();
+
+/**
+ * Bounded `http.route` label: a request nothing handled (404/405: scanner
+ * paths) is the constant "unmatched", never its path; any other route is kept
+ * only while fewer than MAX_ROUTES distinct values exist (catch-all handlers
+ * that answer 401/200 for arbitrary paths cannot grow the series count).
+ */
+export function boundedRoute(route: string, status: number): string {
+  if (status === 404 || status === 405) return "unmatched";
+  if (seenRoutes.has(route)) return route;
+  if (seenRoutes.size >= MAX_ROUTES) return "other";
+  seenRoutes.add(route);
+  return route;
+}
+
 export function recordHttpServer(
   method: string,
   route: string,
@@ -101,7 +119,7 @@ export function recordHttpServer(
 ): void {
   instruments().httpServerDuration.record(seconds, {
     "http.request.method": method,
-    "http.route": route,
+    "http.route": boundedRoute(route, status),
     "http.response.status_code": status,
   });
 }
